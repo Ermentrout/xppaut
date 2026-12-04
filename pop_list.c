@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <sys/time.h>
 #include <sys/select.h>
 #include "xpp_script.h"
@@ -389,6 +390,28 @@ void set_sbox_item(STRING_BOX *sb,int item)
 }
 
 
+/* Optional hook for form dialogs.  It is called when the person leaves a
+   field (Enter, clicking another field, or pressing OK).  The hook may
+   rewrite any of the values; the form is then redrawn.  It is NULL except
+   while a dialog that wants it (e.g. the slider setup) is up. */
+void (*sbox_field_hook)(int field,int n,char values[][MAX_LEN_SBOX])=NULL;
+
+static void sbox_redraw_all(STRING_BOX *sb)
+{
+ int i;
+ for(i=0;i<sb->n;i++){
+   XClearWindow(display,sb->win[i]);
+   do_hilite_text(sb->name[i],sb->value[i],i==sb->hot,sb->win[i],
+		  strlen(sb->value[i]),0);
+ }
+}
+
+static void sbox_run_hook(STRING_BOX *sb,int field)
+{
+ if(sbox_field_hook==NULL)return;
+ sbox_field_hook(field,sb->n,sb->value);
+}
+
 int s_box_event_loop(sb,pos,col,scrb)
  STRING_BOX *sb;
  SCROLLBOX *scrb;
@@ -430,6 +453,7 @@ int s_box_event_loop(sb,pos,col,scrb)
                 
 	  }
 		if(ev.xbutton.window==sb->ok){
+		  sbox_run_hook(sb,sb->hot);
 		  destroy_scroll_box(scrb);
 		  status=DONE_ALL;
 		  break;
@@ -446,7 +470,9 @@ int s_box_event_loop(sb,pos,col,scrb)
 				     RevertToParent,CurrentTime);
 		      if(i!=sb->hot){
 			destroy_scroll_box(scrb);
+			sbox_run_hook(sb,sb->hot);
 			new_editable(sb,i,pos,col,&done,&w);
+			if(sbox_field_hook!=NULL)sbox_redraw_all(sb);
 		      }
 		      else{ /* i==sb->hot */
 			if(ev.xbutton.x<DCURX)
@@ -483,9 +509,11 @@ int s_box_event_loop(sb,pos,col,scrb)
 	ch=get_key_press(&ev);
 	edit_window(w,pos,s,col,&done,ch);
        if(done!=0){
-	           if(done==DONE_ALL){status=DONE_ALL;break;}
+	           if(done==DONE_ALL){sbox_run_hook(sb,sb->hot);status=DONE_ALL;break;}
+		   sbox_run_hook(sb,sb->hot);
 		   inew=(sb->hot+1)%nn;
 		   new_editable(sb,inew,pos,col,&done,&w);
+		   if(sbox_field_hook!=NULL)sbox_redraw_all(sb);
 		  }
         break;
 		   
@@ -1148,7 +1176,20 @@ void xpp_next_event(XEvent *ev)
       if(XPending(display)==0){
         r=script_poll(&ms,ev);
         if(r==1)continue;
-        if(r==3)return;       /* a scripted key press */
+        if(r==3){             /* a scripted key press */
+          if(getenv("XPP_KEYDEBUG")){
+            int script_at_top(void);
+            Window fw; int rv;
+            XGetInputFocus(display,&fw,&rv);
+            if(ev->type==KeyPress)
+              fprintf(stderr,"[keydebug] key %s -> window 0x%lx, focus 0x%lx, main loop %d\n",
+                      XKeysymToString(XLookupKeysym(&ev->xkey,0)),ev->xkey.window,fw,script_at_top());
+            else
+              fprintf(stderr,"[keydebug] button -> window 0x%lx, focus 0x%lx, main loop %d\n",
+                      ev->xbutton.window,fw,script_at_top());
+          }
+          return;
+        }
         if(r==2){
           fd_set rd;
           struct timeval tv;

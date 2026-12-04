@@ -20,6 +20,7 @@ void swap_color(int *col, int rorw);
 void set_cycle(int flag, int *icol);
 int do_range(double *x, int flag);
 void find_equilib_com(int com);
+void do_all_equilibria(void);
 void batch_integrate(void);
 void do_batch_dry_run(void);
 void batch_integrate_once(void);

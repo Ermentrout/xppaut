@@ -8,7 +8,8 @@
 /* command-line stuff for xpp */
 #include <stdio.h>
 #include "xpp_script.h"
-#define NCMD 48 /* add new commands as needed  */
+#include "macros.h"
+#define NCMD 50 /* add new commands as needed  */
 
 #define MAKEC 0
 #define XORFX 1
@@ -58,6 +59,8 @@
 #define SCRIPTEXIT 45
 #define SCRIPT 46
 #define NOPAUSE 47
+#define MACDEF 48
+#define SHOWMAC 49
 
 extern OptionsSet notAlreadySet;
 
@@ -196,7 +199,9 @@ VOCAB my_cmd[NCMD]=
   {"-equil",6},
   {"-scriptexit",12},
   {"-script",8},
-  {"-nopause",9}
+  {"-nopause",9},
+  {"-D",2},
+  {"-showmacros",11}
  };
 
 
@@ -457,6 +462,16 @@ int argc;
    if(k==33){ /* -nopause */
      script_set_options(1,-1);
    }
+   if(k==34){ /* -D name=value (also -Dname=value) */
+     const char *darg;
+     if(strlen(argv[i])>2)darg=argv[i]+2;
+     else {
+       if(i+1>=argc){plintf("-D needs name=value\n");exit(2);}
+       darg=argv[i+1];
+       i++;
+     }
+     if(macro_define_cmdline(darg)<0)exit(2);
+   }
    if(k==30){ /* -equil */
      BatchEquil=atoi(argv[i+1]);
      i++;
@@ -691,6 +706,11 @@ int parse_it(com)
       return 32;
     case NOPAUSE:
       return 33;
+    case MACDEF:
+      return 34;
+    case SHOWMAC:
+      macro_set_echo(1);
+      break;
     case QSETS:
       XPPBatch=1;
       querysets=1;
@@ -756,6 +776,9 @@ int parse_it(com)
      plintf("  -script <file>   Run a script of commands (set, msg, pause, wait, ...) in the GUI\n");
      plintf("  -nopause         With -script: skip pause/wait/speed commands\n");
      plintf("  -scriptexit      With -script: quit when the script ends (implies -nopause)\n");
+     plintf("  -D name=value    Define a load-time macro, used as $name or $(expr) in .ode/.ani files\n");
+     plintf("                   (several allowed: -D N=50 -D M=20); overrides a #define in the file\n");
+     plintf("  -showmacros      Echo each line that changes when macros are expanded\n");
      plintf("  -equil <0|1>    Write equilibria to equil.dat and if <1> manifolds um1.dat,...,sm2.dat\n");
      plintf("\n");
 

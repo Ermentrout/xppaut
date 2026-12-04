@@ -12,6 +12,7 @@ void init_X(void);
 void set_big_font(void);
 void set_small_font(void);
 void xpp_events(XEvent report, int min_wid, int min_hgt);
+void slider_relayout(void);
 void do_events(unsigned int min_wid, unsigned int min_hgt);
 void bye_bye(void);
 void clr_scrn(void);

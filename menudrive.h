@@ -41,6 +41,7 @@
 #define M_SM 51
 #define M_SR 52
 #define M_SC 53
+#define M_SA 54   /* all equilibria of a 2D flow */
 
 #define M_DD 60
 #define M_DF 61
@@ -138,6 +139,7 @@
 #define M_V3 181
 #define M_VA 182
 #define M_VT 183
+#define M_VC 184
 
 #define M_BR 190
 #define M_BN 191

@@ -8,8 +8,8 @@ MANDIR = /usr/local/man/man1
 # End Debian Edit
 #################################
 #
-VERSION=8.4
-MAJORVER=8.4
+VERSION=8.5
+MAJORVER=8.5
 MINORVER=2
 
 ODES=ode/*.ode ode/*.ani canonical/*.* tstauto/*.ode
@@ -42,7 +42,7 @@ CC= gcc -std=c99 -pedantic -D_XOPEN_SOURCE=600 -Wall
 #  to create univeral mac app, lipo -create -output xppmac  xppx86 xpparm
 # for I86
 #  -target x86_64-apple-macos10.12  
-CFLAGS= -g -pedantic -O2   -DNOERRNO -DNON_UNIX_STDIO -DAUTO -DCVODE_YES  -DHAVEDLL -DMYSTR1=$(MAJORVER) -DMYSTR2=$(MINORVER)  -I/opt/X11/include
+CFLAGS= -g -pedantic -O2   -DNOERRNO -DNON_UNIX_STDIO -DAUTO -DCVODE_YES  -DHAVEDLL -DMYSTR1=$(MAJORVER) -DMYSTR2=$(MINORVER)  -I/opt/X11/include 
 # add this line for x86
 #-target x86_64-apple-macos10.12
 #LDFLAGS=  -m64 -L/usr/lib -L/usr/lib64
@@ -133,8 +133,8 @@ HEADERS = abort.h browse.h do_fit.h iterativ.h my_rhs.h shoot.h \
 	  auto_x11.h derived.h histogram.h menus.h  rubber.h xAuto.h \
 	  axes2.h  diagram.h init_conds.h my_pars.h run_auto.h xpplim.h \
 	  band.h  dialog_box.h integrate.h my_ps.h  scrngif.h spgmr.h \
-	  arrayplot.h cv2.h  extra.h load_eqn.h newpars.h struct.h \
-	  array_print.h comline.h endfile.h llnltyps.h newhome.h storage.h surface.h dde_po.h xpp_script.h  	
+	  arrayplot.h cv2.h  extra.h load_eqn.h newpars.h struct.h mapview.h mapmanifold.h alleq.h codim2.h codim2ui.h branchend.h \
+	  array_print.h comline.h endfile.h llnltyps.h newhome.h storage.h surface.h dde_po.h xpp_script.h macros.h  	
 
 BITMAPS = aniwin.bitmap alert.bitmap bc.bitmap eqns.bitmap info.bitmap ic.bitmap pp.bitmap\
 	  array.bitmap browse.bitmap equilib.bitmap lines.bitmap txtview.bitmap\
@@ -144,7 +144,7 @@ BITMAPS = aniwin.bitmap alert.bitmap bc.bitmap eqns.bitmap info.bitmap ic.bitmap
 SOURCES = abort.c  cabs.c  delay_handle.c graf_par.c my_ps.c  simplenet.c \
 	  adj2.c  calc.c  dense.c  graphics.c my_rhs.c spgmr.c \
 	  aniparse.c choice_box.c derived.c histogram.c my_svg.c stiff.c \
-	  array_print.c color.c  diagram.c i_dnnt.c nullcline.c storage.c \
+	  array_print.c color.c  diagram.c i_dnnt.c nullcline.c alleq.c codim2.c branchend.c storage.c \
 	  arrayplot.c comline.c dialog_box.c i_nint.c numerics.c tabular.c \
 	  autevd.c conpar2.c do_fit.c init_conds.c odesol2.c torus.c \
 	  autlib1.c cv2.c  dormpri.c integrate.c parserslow2.c txtread.c \
@@ -157,7 +157,7 @@ SOURCES = abort.c  cabs.c  delay_handle.c graf_par.c my_ps.c  simplenet.c \
 	  autpp.c  d_lg10.c form_ode.c many_pops.c read_dir.c z_log.c \
 	  axes2.c  d_sign.c gear.c  markov.c rubber.c \
 	  band.c  dae_fun.c ggets.c  menu.c  scrngif.c \
-	  browse.c del_stab.c gogoauto.c menudrive.c setubv2.c surface.c dde_po.c dde_po_xpp.c xpp_script.c \
+	  browse.c del_stab.c gogoauto.c menudrive.c setubv2.c surface.c dde_po.c dde_po_xpp.c xpp_script.c macros.c \
 
 
 #
@@ -178,9 +178,9 @@ OBJECTS = abort.o  cabs.o  delay_handle.o graf_par.o my_ps.o  simplenet.o \
 	  auto_nox.o cvspgmr.o fftn.o  lunch-new.o pp_shoot.o z_abs.o \
 	  auto_x11.o d_imag.o flags.o  main.o  r_lg10.o z_exp.o periodic_ic.o hopf_l1.o phase_red.o lyapunov.o \
 	  autpp.o  d_lg10.o form_ode.o many_pops.o read_dir.o z_log.o \
-	  axes2.o  d_sign.o gear.o  markov.o rubber.o \
+	  axes2.o  d_sign.o gear.o mapview.o mapmanifold.o alleq.o codim2.o branchend.o markov.o rubber.o \
 	  band.o  dae_fun.o ggets.o  menu.o  scrngif.o \
-	  browse.o del_stab.o del_spec.o gogoauto.o menudrive.o setubv2.o surface.o dde_po.o dde_po_xpp.o xpp_script.o\
+	  browse.o del_stab.o del_spec.o gogoauto.o menudrive.o setubv2.o surface.o dde_po.o dde_po_xpp.o xpp_script.o macros.o\
 
 #If you are using sundials cvode libraries then you may comment out following above
 #	cvode.o  cvdense.o  dense.o  cvband.o \
@@ -206,18 +206,18 @@ xppaut: $(OBJECTS)
 	 #$(CC) -DAUTO -o xppaut $(OBJECTS) $(AUTOOBJ) $(LDFLAGS) $(LIBS) $(AUTLIBS) ./libf2cm.a
 	 $(CC) -DAUTO -o xppaut $(OBJECTS) $(LDFLAGS) $(LIBS) 
 extras:
-	tar zcvf xppextra.tgz default.opt script_doc.html xpp_doc.tex batch.tex README.md ode/*.* tstauto/*.ode canonical/*.* xpp_doc.pdf xpp_sum.tex xpp_sum.pdf tree.tex tree.pdf help/*.html help/odes/*.ode
+	tar zcvf xppextra.tgz default.opt script_doc.html xpp_doc.tex README ode/*.* tstauto/*.ode canonical/*.* xpp_doc.pdf batch.tex DutchBoy.png xpp_sum.tex xpp_sum.pdf tree.tex tree.pdf help/*.html help/odes/*.ode
 
 srconly:
 	tar zcvf xppsrc$(VERSION).tgz *.c *.h *.bitmap Makefile
 tarfile:
 	tar zcvf xppaut$(VERSION).tgz $(SOURCES) $(HEADERS) $(BITMAPS) default.opt \
-	 xpp_doc.tex batch.tex README.md Makefile Makefile.avi Makefile.w7b \
+	 xpp_doc.tex README Makefile.old Makefile Makefile.64 Makefile.nice  Makefile.lib Makefile.avi Makefile.old Makefile.w7b \
 	ode/*.*  tstauto/*.ode cuda/README cuda/*.* canonical/*.* xpp_doc.pdf xpp_sum.tex xpp_sum.pdf  xpp_doc.tex tree.tex tree.pdf  \
 	xppaut.1 install*.html\
         help/*.html \
-	help/odes/*.ode install.pdf install.tex LICENSE HISTORY \
-	sbml2xpp.c *.xbm *.jar changes.txt script_doc.html \
+	help/odes/*.ode help/odes/*.c install.pdf install.tex LICENSE HISTORY \
+	Makefile.s2x sbml2xpp.c *.xbm *.jar changes.txt \
 	xppaut-stylesheet.css	xppaut-stylesheet2.css animsvgwww
 
 
@@ -239,7 +239,7 @@ install: xppaut
 	install -m 755 xppaut $(DESTDIR)$(BINDIR)
 	cp -r ode* $(DESTDIR)$(DOCDIR)/examples
 	cp -r help/* $(DESTDIR)$(DOCDIR)/html
-	cp README.md *.pdf $(DESTDIR)$(DOCDIR)
+	cp README *.pdf $(DESTDIR)$(DOCDIR)
 	cp *.xbm $(DESTDIR)$(DOCDIR)/xbm 
 	cp xppaut.1 $(DESTDIR)$(MANDIR)
 # End Debian Ed
@@ -283,12 +283,3 @@ xppdoc:
 	 dvips -o install.ps  install
 	  ps2pdf install.ps
          
-
-# build the PDF documentation (needs LaTeX and the figure DutchBoy.png)
-docs:
-	pdflatex xpp_doc && pdflatex xpp_doc && pdflatex xpp_doc
-	pdflatex tree && pdflatex tree
-	pdflatex xpp_sum && pdflatex xpp_sum
-	pdflatex install && pdflatex install
-
-.PHONY: docs

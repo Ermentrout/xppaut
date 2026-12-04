@@ -334,6 +334,8 @@ double *y,*ev;
  else if(im>0)sprintf(eq_box.type,"NEUTRAL");
  else sprintf(eq_box.type,"STABLE");
 
+ extern int SlideEqQuiet;
+ if(eq_box.flag==0&&SlideEqQuiet)return; /* dragging a slider: don't pop it up */
  if(eq_box.flag==0){   /*   the box is not made yet    */
  width=(30+30*(int)(n/20))*DCURXs;
  if(n>=20)hequil=20*(DCURYs+4);

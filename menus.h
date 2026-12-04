@@ -10,7 +10,7 @@
 #define MAIN_ENTRIES 20
 /* CLONE */
 #define FILE_ENTRIES 18
-#define NUM_ENTRIES 18
+#define NUM_ENTRIES 19
 char *main_menu[]={
  "XPP","Initialconds","Continue","Nullcline",
  "Dir.field/flow","Window/zoom","phAsespace",
@@ -22,7 +22,8 @@ char *main_menu[]={
 char *num_menu[]={"NUMERICS","Total","Start time","tRansient",
 "Dt","Ncline ctrl","sIng pt ctrl","nOutput","Bounds","Method",
 "dElay","Color code","stocHast","Poincare map","rUelle plot",
-"looKup","bndVal","Averaging","[Esc]-exit"};
+"looKup","bndVal","Averaging","stabLe manifold",
+"[Esc]-exit"};
 /* CLONE change */  
 
 char *fileon_menu[]={
@@ -113,6 +114,7 @@ char *num_hint[]={
 "Modify lookup tables",
 "Numerical setup for boundary value solver",
 "Compute adjoint and averaged functions",
+"Stable manifolds of planar maps: parameters",
 "Return to main menu"
 };
 
@@ -268,7 +270,8 @@ char *view_hint[]={
   "Two-dimensional view settings",
   "Three-dimensional view settings",
   "Plot array ",
-  "Animation window"
+  "Animation window",
+  "Cobweb diagram for a map"
 };
 
 char *half_hint[]={
@@ -300,7 +303,8 @@ char *sing_hint[]={
 "Find fixed points over range of parameter",
 " ",
 "Use mouse to guess fixed point",
-"Monte carlo search for fixed points"};
+"Monte carlo search for fixed points",
+"All fixed points of a 2D flow, with their manifolds"};
 
 char *meth_hint[]={
 "Discrete time -- difference equations",
@@ -317,7 +321,7 @@ char *meth_hint[]={
 "Dormand-Prince5",
 "Dormand-Prince8(3)",
 "Rosenbrock(2,3) - good with discontinuties",
-"Symplectic - x''=F(x)"};
+"Symplectic - Gauss-Legendre 4, fixed step"};
 
 char *color_hint[]={
 " ",
@@ -381,6 +385,7 @@ char *afile_hint[]={
 "Select a point in 2 parameter diagram",
 "Draw orbits of labeled points automatically",
 "Put all data from branch into browser",
+"Table of codim-2 points (BT, cusp, zero-Hopf, double Hopf, Bautin)",
 };
 
 char *aspecial_hint[]={

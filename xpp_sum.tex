@@ -23,12 +23,14 @@ Bard Ermentrout   ---  Dec 2012
 \begin{verbatim}
 # comment line - name of file, etc
 #include filename   
+#define N=50, M=N-1    <-- load-time macros: use $N, $(N-1), $(1/N) below
 d<name>/dt=<formula>
 <name>'=<formula>
 <name>(t)=<formula>
 volt <name>=<formula>
 <name>(t+1)=<formula>
 x[n1..n2]' = ...[j] [j-1] ... <--  Arrays
+x[0..$(N-1)]' = ...[j]...      <--  Array whose size comes from a macro
 %[i1..i2]
 u[j]'=...
 v[j]'=...
@@ -83,6 +85,15 @@ done
 \item {\tt name=expression} allows you to use {\tt name} in many locations and to build up more comples expressions. The order in which they are written is the order in which they are evaluated, so don't use an expression using a name that hasn't yet been defined.
 \item Array expressions such as {\tt x[1..10]'=...[j]...} are expanded as {\tt x1'=...1..} etc. The {\tt [j]} is expanded into a number. You can use some minimal arithmetic as well such as {\tt [j+1],[j-1],[j*2]} etc. 
 \item {\tt x[0..99](0)=sin(2*pi*[j]/100)} is a way to initialize anarray ODE    
+\item {\tt \#define N=50, M=N-1} defines {\em load-time macros}. Several can be given on one line, and a later one may use an earlier one. After the definition, {\tt \$N} is replaced by the value of {\tt N} and {\tt \$(expr)} by the value of the arithmetic expression {\tt expr} (which may use macro names without the {\tt \$}) in every following line of the ODE file, in {\tt \#include}d files and in {\tt .ani} files, {\em before} anything else is parsed. Thus the array sizes, table sizes and the arguments of {\tt special} can all be changed by editing one line:
+\begin{verbatim}
+#define N=50
+par dx=$(1/N)
+table w % $(N*N) 0 $(N*N-1) ran(1)-0.5
+special wu=mmult($N,$N,w,u0)
+u[0..$(N-1)]' = -u[j] + f(wu([j]))
+\end{verbatim}
+\item Macro expressions are evaluated in double precision with {\tt + - * / \% \^{}}, parentheses, {\tt floor, ceil, int, round, abs, sqrt, min, max} and {\tt pi}. Integral values are written as integers ({\tt 2499}); others with 15 digits ({\tt 0.02}). Use {\tt par dx=\$(1/N)} and not {\tt par dx=1/\$N}: the values in {\tt par} and {\tt number} lines are read as plain numbers, so {\tt 1/50} would be read as {\tt 1}. A bare {\tt \$name} that is not a defined macro is left alone (this is how the animation colors {\tt \$red} etc. keep working), so color names cannot be used as macro names. Lines that begin with {\tt \#} (other than {\tt \#define}) are not expanded. Macros are fixed when the file is loaded; they are not parameters. See also the command line options {\tt -D} and {\tt -showmacros}.
 \item {\tt markov <name> <n> <init> } sets up a continuous Markov process with {\tt n} states and whos $n\times n$ transition matrix follows with entries delimited with the braces {\tt \{, \}}. The diagonal entries should just be 0 as they are ignored. The starting state is given by {\tt <init>}.  
 \item {\tt aux} quantities are extra stuff you might want to plot.
 \item {\tt parameters} are named quantities that you can change within the program
@@ -315,7 +326,7 @@ start plotting solutions (default is 0.)
 \item METH={\tt \{
 discrete,euler,modeuler,rungekutta,adams,gear,volterra, backeul,
 qualrk,stiff,cvode,5dp,83dp,2rb,ymp\}}
-sets the integration method (default is Runge-Kutta.)
+sets the integration method (default is Runge-Kutta.) {\tt ymp} is the fixed-step, fourth-order Gauss-Legendre symplectic method; it works for any Hamiltonian system, with the variables in any order, and it conserves quadratic invariants exactly.
 \item DTMIN=value sets the minimum allowable timestep for the Gear
 integrator.
 \item DTMAX=value sets the maximum allowable timestep for the Gear
@@ -364,7 +375,9 @@ tellx XPP that there will be some variables on the circle.
 \item FOLD=name, tells XPP that the variable <name> is to be
 considered modulo the period.  You can repeat this for many variables.
 \item PS\_Font={\tt fontname},PS\_LW={\tt linewidth},PS\_FSIZE={\tt fontsize},PS\_COLOR={\tt 0,1} sets up postscript options.
-\item S1={\tt name}, SLO1={\tt number},SHI1={\tt number} sets the variables, parameters associated with a slider and their low and high values. Use S2,S3 for the other sliders (This is different for the iPad/iPhone.)
+\item S1={\tt name}, SLO1={\tt number},SHI1={\tt number} sets the variables, parameters associated with a slider and their low and high values. Use S2,S3 for the other sliders in the first row Sliders come in rows of three; S4,S5,S6 (with SLO4,\ldots,SHI4,\ldots) are the second row and so on up to S18 (six rows). A row appears automatically when one of its sliders is preset. If SLO/SHI are omitted the range is set around the current value (0 to 2v if v$>$0, 2v to 0 if v$<$0, $-1$ to 1 if v=0).
+\item SLIDEEQ={\tt 0,1}, SLIDETRAJ={\tt 0,1} preset the {\tt eq} and {\tt tr} slider buttons (equilibrium and manifolds follow a parameter slider; also draw the trajectory). SLIDEALL={\tt 0,1}, SLIDESEP={\tt 0,1}, SLIDESTR={\tt 0,1}, SLIDESUN={\tt 0,1} preset the {\tt all}, {\tt sep}, {\tt str} and {\tt sun} buttons (planar flows: all the equilibria in the plot window and the unstable manifolds of their saddles; also draw the stable manifolds of the saddles, the separatrices; also draw the strong stable manifolds of the stable nodes; also draw the strong unstable manifolds of the unstable nodes).
+\item Sliders in the GUI: the {\tt +} and {\tt -} buttons at the right end of the bottom row add and remove a row of sliders. In a slider's {\tt Par/Var} box, typing a name and moving on fills in the current value and a range around it. The {\tt eq} and {\tt tr} buttons next to {\tt +}/{\tt -} apply to all sliders: with {\tt eq} on, moving a parameter slider finds the equilibrium and redraws its stable and unstable manifolds (starting from the previous equilibrium, no dialogs; a note appears in the message line if there is none); {\tt tr} also draws the trajectory. Variable (IC) sliders only affect the trajectory. {\tt eq} is not available for maps or delay equations. Clicking a name in the Parameter or Initial data window binds it to the first free slider (adding a row if needed; a name already on a slider flashes it instead). Those windows can be resized by dragging to show more or fewer rows.
 \item STOCH={\tt 1,2} set the stochastic flag. Set up a range and use this to compute the mean etc of an ensemble of trajectories for batch mode integration. 1 returns the mean and 2 the variance.
 \item POSTPROCESS={\tt 1,2,3,4,5,6} is for batch integration and allows you to process your data as follows: 1-histogram, 2-Fourier,3-Power,4-Power spectral density, 5-cross spectrum, 6-coherence.
 \item HISTHI={\tt number},HISTLO={\tt number},HISTBINS={\tt number}, HISTCOL={\tt variable name}, sets up the relevant quantitues for a batch histogram; used in conjunction with POSTPROCESS.
@@ -602,6 +615,12 @@ so that the screen will \emph{flash} on certain Xpp events.
 \item{-uset \emph{setname}}  This names an internal set to be run during batch run.  Multiple -uset can be given on the same command line.
 \item{-rset \emph{setname}} This names an internal set that should \underline{not} be run during batch run. Multiple -rset can be given on the same command line.
 \item{-include \emph{filename}} This names a file which will be included along with the selected {\ttfamily{.ode}} file (see {\ttfamily{include}} directive in {\ttfamily{.ode}} file format).
+\item{-D \emph{name=value}} Defines a load-time macro (see {\ttfamily{\#define}} in {\ttfamily{.ode}} file format) before the {\ttfamily{.ode}} file is read; {\ttfamily{-Dname=value}} is also accepted. The value may be an arithmetic expression and may use macros defined earlier on the command line. Several {\ttfamily{-D}} options (or a comma separated list, {\ttfamily{-D N=50,M=20}}) can be given. A macro defined on the command line takes precedence over a {\ttfamily{\#define}} of the same name in the file, so the file can contain a default. For example, if the file has {\ttfamily{\#define N=50}} then
+\begin{verbatim}
+xppaut ring.ode -D N=200
+\end{verbatim}
+runs it with 200 cells. The macros are also available when {\ttfamily{.ani}} files are loaded.
+\item{-showmacros} Prints each line of the {\ttfamily{.ode}} (or {\ttfamily{.ani}}) file that is changed by macro expansion, as it was written and as it was read. This is useful for checking the size of tables and arrays.
 \item{-qsets} This simply queries the names of internal sets and the results are saved to OUTFILE.  This feature can allow 
 external programs or scipts to access information about an .ode model. 
 \item{-qpars} This simply queries the  parameters and the results are saved to OUTFILE.  This feature can allow 

@@ -314,9 +314,11 @@ static unsigned hl_hash(double a, double b)
 }
 
 /* forget the remembered values (for a new model, or if parameters that AUTO does not hold have been changed) */
+static void c2_cache_clear(void);
 void hopf_l1_cache_clear(void)
 {
   int i;
+  c2_cache_clear();
   for (i = 0; i < HL_TAB; i++) {
     HLENT *e = hl_tab[i], *nx;
     while (e) { nx = e->next; free(e); e = nx; }
@@ -364,12 +366,7 @@ int hopf_curve_point(int first, const double *par, const double *u, int icp1, in
     if (hl_have && hl_lprev * e->l1 < 0.0) {
       double f = hl_lprev / (hl_lprev - e->l1), g1 = hl_p1prev + f * (e->p1 - hl_p1prev), g2 = hl_p2prev + f * (e->p2 - hl_p2prev);
       gh = 1; *frac = f;
-      for (i = 0; i < hl_nprinted; i++) if (hl_printed[i][0] == g1 && hl_printed[i][1] == g2) break;
-      if (i == hl_nprinted && hl_nprinted < 40) {
-        hl_printed[hl_nprinted][0] = g1; hl_printed[hl_nprinted][1] = g2; hl_nprinted++;
-        plintf("GH (generalised Hopf, Bautin) near %s = %.8g, %s = %.8g: the first Lyapunov coefficient changes sign\n",
-               name1, g1, name2, g2);
-      }
+      (void)g1; (void)g2; (void)i; (void)name1; (void)name2;
     }
     hl_have = 1; hl_lprev = e->l1; hl_p1prev = e->p1; hl_p2prev = e->p2;
   } else hl_have = 0;
@@ -384,4 +381,301 @@ int hopf_curve_sign(const double *par, const double *u, int icp1, int icp2)
   e = hl_find(par, u, icp1, icp2);
   if (!hl_good(e)) return 0;
   return e->l1 > 0.0 ? 1 : -1;
+}
+
+/* ============================================================================================================
+   Codimension-two points on two-parameter curves of equilibria.  (See codim2.h.)
+
+   At every point of a fold (LP) or Hopf (HB) curve some test functions are computed.  A codim-2 point is
+   where one of them changes sign between two consecutive points of the curve; its position is found by
+   interpolating linearly.
+
+     fold curve  (one eigenvalue is 0; p and q are unit left and right null vectors)
+        BT   <p,q>  changes sign: the null vector has become a generalised eigenvector (a double zero eigenvalue)
+        CP   <p,B(q,q)>  changes sign: the quadratic coefficient of the fold vanishes (cusp)
+        ZH   the real part of the complex pair nearest the imaginary axis changes sign  (zero + i w)
+     Hopf curve  (eigenvalues +-i w)
+        BT   the product of the Hopf pair (= w^2) changes sign: it turns into a neutral saddle
+        ZH   the real eigenvalue nearest 0 changes sign                           (i w + zero)
+        HH   another complex pair crosses the imaginary axis                      (i w1 + i w2)
+        GH   the first Lyapunov coefficient changes sign                          (Bautin)
+
+   p and q are only defined up to sign, so each is oriented to agree with its value at the previous point of
+   the curve.  (Dividing the cusp coefficient by <p,q>, as is often done, makes it blow up at a BT point, which
+   would then be mistaken for a cusp; <p,B(q,q)> stays finite.)  Only for ordinary differential equations.
+   ============================================================================================================ */
+
+#include "codim2.h"
+
+char *c2_names[C2_NALL] = { "BT", "CP", "ZH", "HH", "GH", "SNIC", "HOM?" };
+
+#define C2_NT C2_NTYPES
+
+typedef struct { int tok[C2_NT]; double t[C2_NT]; double scale; int vok; double *q, *p; } C2VAL;
+
+static int c2_valid(int kind, int k)
+{
+  if (kind == C2_LP) return k == C2_BT || k == C2_ZH || k == C2_CP;
+  return k == C2_BT || k == C2_ZH || k == C2_HH || k == C2_GH;
+}
+
+/* x: the equilibrium, kind: C2_LP or C2_HB; the parameters are those now in force. v->q and v->p must have room for
+   n values.  1 if the eigenvalues could be found.  For a fold, the values stored for BT and CP are as computed with
+   the p and q found here (unoriented). */
+static int c2_eval(int kind, int n, const double *x, C2VAL *v)
+{
+  int i, j, k, ier = 0, ok = 0;
+  double *buf = (double *)calloc((size_t)(3 * n * n + 12 * n + 8), sizeof(double));
+  double *A, *AT, *cm, *ev, *work, *xs, *f1, *f2, *qr, *qi, *pr, *pi, *Bq;
+  double big = 0.0, sc = 0.0, tolim, best;
+  for (k = 0; k < C2_NT; k++) { v->tok[k] = 0; v->t[k] = 0.0; }
+  v->vok = 0; v->scale = 0.0;
+  if (!buf) return 0;
+  A = buf; AT = A + n * n; cm = AT + n * n; ev = cm + n * n; work = ev + 2 * n;
+  xs = work + n; f1 = xs + n; f2 = f1 + n; qr = f2 + n; qi = qr + n; pr = qi + n; pi = pr + n; Bq = pi + n;
+
+  for (k = 0; k < n; k++) if (fabs(x[k]) > big) big = fabs(x[k]);
+  for (j = 0; j < n; j++) {                       /* Jacobian by central differences */
+    double d = 1.e-6 * (1.0 + fabs(x[j]));
+    for (k = 0; k < n; k++) xs[k] = x[k];
+    xs[j] = x[j] + d; (*rhs)(0.0, xs, f1, n);
+    xs[j] = x[j] - d; (*rhs)(0.0, xs, f2, n);
+    for (i = 0; i < n; i++) A[i * n + j] = (f1[i] - f2[i]) / (2.0 * d);
+  }
+  for (i = 0; i < n; i++) for (j = 0; j < n; j++) { AT[i * n + j] = A[j * n + i]; cm[i + j * n] = A[i * n + j]; }
+  eigen(n, cm, ev, work, &ier);
+  if (ier != 0) goto done;
+  for (i = 0; i < n; i++) { double m = hypot(ev[2 * i], ev[2 * i + 1]); if (m > sc) sc = m; }
+  v->scale = sc;
+  tolim = 1.e-9 * (1.0 + sc);
+
+  if (kind == C2_LP) {
+    int i0 = 0, j1 = -1;
+    best = 1.e300;
+    for (i = 0; i < n; i++) { double m = hypot(ev[2 * i], ev[2 * i + 1]); if (m < best) { best = m; i0 = i; } }
+    /* ZH: the complex pair nearest the imaginary axis */
+    best = 1.e300; j1 = -1;
+    for (i = 0; i < n; i++) if (i != i0 && ev[2 * i + 1] > tolim && fabs(ev[2 * i]) < best) { best = fabs(ev[2 * i]); j1 = i; }
+    if (j1 >= 0) { v->tok[C2_ZH] = 1; v->t[C2_ZH] = ev[2 * j1]; }
+    /* BT and CP from the null vectors */
+    if (hl_nullv(n, A, 0.0, qr, qi) && hl_nullv(n, AT, 0.0, pr, pi)) {
+      double nq = 0.0, np = 0.0, s = 0.0, c = 0.0, h = 1.e-3 * (1.0 + big);
+      HLW w;
+      for (k = 0; k < n; k++) { nq += qr[k] * qr[k]; np += pr[k] * pr[k]; }
+      nq = sqrt(nq); np = sqrt(np);
+      if (nq > 0.0 && np > 0.0) {
+        for (k = 0; k < n; k++) { qr[k] /= nq; pr[k] /= np; s += pr[k] * qr[k]; }
+        w.n = n; w.h = h; w.x = x; w.xs = xs; w.f = f1;
+        hl_Bre(&w, qr, qr, Bq);
+        for (k = 0; k < n; k++) c += pr[k] * Bq[k];
+        if (c == c && s == s) {
+          v->tok[C2_BT] = 1; v->t[C2_BT] = s;
+          v->tok[C2_CP] = 1; v->t[C2_CP] = c;
+          if (v->q && v->p) { v->vok = 1; for (k = 0; k < n; k++) { v->q[k] = qr[k]; v->p[k] = pr[k]; } }
+        }
+      }
+    }
+    ok = 1;
+  } else {
+    int pi_ = -1, pj_ = -1, jr = -1, jc = -1;
+    best = 1.e300;
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+      double m = hypot(ev[2 * i] + ev[2 * j], ev[2 * i + 1] + ev[2 * j + 1]);
+      if (m < best) { best = m; pi_ = i; pj_ = j; }
+    }
+    if (pi_ < 0 || best > 0.05 * sc) goto done;     /* no pair +-i w: not a point of a Hopf curve */
+    /* BT: the product of the pair is w^2, positive for a Hopf point and negative for a neutral saddle */
+    v->tok[C2_BT] = 1;
+    v->t[C2_BT] = ev[2 * pi_] * ev[2 * pj_] - ev[2 * pi_ + 1] * ev[2 * pj_ + 1];
+    /* ZH: the real eigenvalue nearest 0 */
+    best = 1.e300;
+    for (i = 0; i < n; i++) if (i != pi_ && i != pj_ && fabs(ev[2 * i + 1]) < tolim && fabs(ev[2 * i]) < best) { best = fabs(ev[2 * i]); jr = i; }
+    if (jr >= 0) { v->tok[C2_ZH] = 1; v->t[C2_ZH] = ev[2 * jr]; }
+    /* HH: another complex pair nearest the imaginary axis */
+    best = 1.e300;
+    for (i = 0; i < n; i++) if (i != pi_ && i != pj_ && ev[2 * i + 1] > tolim && fabs(ev[2 * i]) < best) { best = fabs(ev[2 * i]); jc = i; }
+    if (jc >= 0) { v->tok[C2_HH] = 1; v->t[C2_HH] = ev[2 * jc]; }
+    /* GH: the first Lyapunov coefficient (only where there is a genuine pair with w not tiny) */
+    { double l1, om, sc2;
+      if (hopf_l1x(n, x, &l1, &om, &sc2) && om > 1.e-2 * sc2) { v->tok[C2_GH] = 1; v->t[C2_GH] = l1; } }
+    ok = 1;
+  }
+done:
+  free(buf);
+  return ok;
+}
+
+typedef struct c2ent { int kind, icp1, icp2, n, ok; double p1, p2; C2VAL v; struct c2ent *next; } C2ENT;
+#define C2_TAB 2048
+static C2ENT *c2_tab[C2_TAB];
+
+static void c2_cache_clear(void)
+{
+  int i;
+  for (i = 0; i < C2_TAB; i++) {
+    C2ENT *e = c2_tab[i], *nx;
+    while (e) { nx = e->next; free(e->v.q); free(e->v.p); free(e); e = nx; }
+    c2_tab[i] = NULL;
+  }
+}
+
+static C2ENT *c2_find(int kind, const double *par, const double *u, int icp1, int icp2)
+{
+  double p1 = par[icp1], p2 = par[icp2];
+  unsigned h = hl_hash(p1, p2) % C2_TAB;
+  C2ENT *e;
+  int i, n = NODE;
+  double saved[8];
+  for (e = c2_tab[h]; e; e = e->next)
+    if (e->kind == kind && e->icp1 == icp1 && e->icp2 == icp2 && e->p1 == p1 && e->p2 == p2 && e->n == n) return e;
+  e = (C2ENT *)calloc(1, sizeof(C2ENT));
+  if (!e) return NULL;
+  e->kind = kind; e->icp1 = icp1; e->icp2 = icp2; e->p1 = p1; e->p2 = p2; e->n = n;
+  e->v.q = (double *)calloc((size_t)n, sizeof(double));
+  e->v.p = (double *)calloc((size_t)n, sizeof(double));
+  /* the model's parameters are set from AUTO's for the moment, as in hopf_l1x_par() */
+  for (i = 0; i < NAutoPar && i < 8; i++) { saved[i] = constants[Auto_index_to_array[i]]; constants[Auto_index_to_array[i]] = par[i]; }
+  evaluate_derived();
+  redo_all_fun_tables();
+  e->ok = c2_eval(kind, n, u, &e->v);
+  for (i = 0; i < NAutoPar && i < 8; i++) constants[Auto_index_to_array[i]] = saved[i];
+  evaluate_derived();
+  redo_all_fun_tables();
+  e->next = c2_tab[h]; c2_tab[h] = e;
+  return e;
+}
+
+/* what the previous point of the curve looked like */
+static int sp_have = 0, sp_kind = -1, sp_n = 0;
+static double sp_par[8];
+static double *sp_u = NULL, *sp_q = NULL, *sp_p = NULL, *ev_u = NULL;
+static C2VAL sp_v;
+
+static int c2_ensure(int n)
+{
+  if (n == sp_n && sp_u) return 1;
+  free(sp_u); free(sp_q); free(sp_p); free(ev_u);
+  sp_u = (double *)calloc((size_t)n, sizeof(double));
+  sp_q = (double *)calloc((size_t)n, sizeof(double));
+  sp_p = (double *)calloc((size_t)n, sizeof(double));
+  ev_u = (double *)calloc((size_t)n * C2_MAXEV, sizeof(double));
+  sp_n = n; sp_have = 0; sp_v.q = sp_q; sp_v.p = sp_p;
+  return sp_u && sp_q && sp_p && ev_u;
+}
+
+static int c2_curve_id = 0;
+void codim2_stream_reset(void) { sp_have = 0; }
+
+int codim2_stream(int kind, int first, const double *par, const double *u, int icp1, int icp2, C2EVENT *ev)
+{
+  C2ENT *e;
+  int nev = 0, k, i, n = NODE;
+  C2VAL cur;
+  double *qc, *pc, sq = 1.0, sp = 1.0;
+  if (DelayFlag || n < 2 || !c2_ensure(n)) { sp_have = 0; return 0; }
+  e = c2_find(kind, par, u, icp1, icp2);
+  if (first || kind != sp_kind) { sp_have = 0; c2_curve_id++; }
+  if (!e || !e->ok) { sp_have = 0; return 0; }
+  sp_kind = kind;
+  cur = e->v;
+  qc = (double *)malloc(sizeof(double) * (size_t)n * 2);
+  if (!qc) { sp_have = 0; return 0; }
+  pc = qc + n;
+  if (cur.vok) {
+    double dq = 0.0, dp = 0.0;
+    for (k = 0; k < n; k++) { qc[k] = cur.q[k]; pc[k] = cur.p[k]; }
+    if (sp_have && sp_v.vok) {
+      for (k = 0; k < n; k++) { dq += qc[k] * sp_q[k]; dp += pc[k] * sp_p[k]; }
+      if (dq < 0.0) sq = -1.0;
+      if (dp < 0.0) sp = -1.0;
+    }
+    for (k = 0; k < n; k++) { qc[k] *= sq; pc[k] *= sp; }
+    cur.t[C2_BT] *= sq * sp;   /* <p,q> flips with either */
+    cur.t[C2_CP] *= sp;        /* <p,B(q,q)> flips only with p */
+  }
+  if (sp_have) {
+    for (k = 0; k < C2_NT; k++) {
+      double t0, t1, lim, f;
+      if (!c2_valid(kind, k) || !sp_v.tok[k] || !cur.tok[k]) continue;
+      t0 = sp_v.t[k]; t1 = cur.t[k];
+      if (!(t0 * t1 < 0.0)) continue;
+      /* For the tests that follow one eigenvalue (and so can be fooled when two eigenvalues change places), both
+         values must be small compared with the spectrum.  The others are not about a choice of eigenvalue. */
+      if (k == C2_ZH || k == C2_HH) lim = 0.3 * (sp_v.scale > cur.scale ? sp_v.scale : cur.scale);
+      else lim = 1.e300;
+      if (fabs(t0) > lim || fabs(t1) > lim) continue;
+      if (nev >= C2_MAXEV) break;
+      f = t0 / (t0 - t1);
+      ev[nev].type = k;
+      ev[nev].kind = kind;
+      ev[nev].curve = c2_curve_id;
+      ev[nev].frac = f;
+      for (i = 0; i < 8; i++) ev[nev].par[i] = sp_par[i] + f * (par[i] - sp_par[i]);
+      ev[nev].u = ev_u + (size_t)nev * n;
+      for (i = 0; i < n; i++) ev[nev].u[i] = sp_u[i] + f * (u[i] - sp_u[i]);
+      nev++;
+    }
+  }
+  /* remember this point */
+  sp_v = cur; sp_v.q = sp_q; sp_v.p = sp_p;
+  for (k = 0; k < n; k++) { sp_u[k] = u[k]; if (cur.vok) { sp_q[k] = qc[k]; sp_p[k] = pc[k]; } }
+  for (i = 0; i < 8; i++) sp_par[i] = par[i];
+  sp_have = 1;
+  free(qc);
+  return nev;
+}
+
+/* ============================================================================================================
+   The eigenvalues of the Jacobian at a point of a curve, as a short string for the table of codim-2 points:
+   the (up to) three of smallest modulus, which are the ones that matter at a fold, Hopf or higher
+   codimension point.  Complex pairs are shown once.  The model's parameters are set from AUTO's for the
+   moment, as in c2_find().
+   ============================================================================================================ */
+void codim2_eigs(const double *par, const double *u, char *out, int len)
+{
+  int n = NODE, i, j, k, ier = 0, ns = 0, nshow;
+  double saved[8];
+  double *buf, *A, *cm, *ev, *work, *xs, *f1, *f2, *re, *im, *mag;
+  int *idx;
+  char tmp[64];
+  out[0] = '\0';
+  if (DelayFlag || n < 1) return;
+  buf = (double *)calloc((size_t)(2 * n * n + 7 * n + 8), sizeof(double));
+  idx = (int *)calloc((size_t)n, sizeof(int));
+  if (!buf || !idx) { free(buf); free(idx); return; }
+  A = buf; cm = A + n * n; ev = cm + n * n; work = ev + 2 * n; xs = work + n; f1 = xs + n; f2 = f1 + n;
+  re = f2 + n; im = re + n; mag = im + n;
+  for (i = 0; i < NAutoPar && i < 8; i++) { saved[i] = constants[Auto_index_to_array[i]]; constants[Auto_index_to_array[i]] = par[i]; }
+  evaluate_derived();
+  redo_all_fun_tables();
+  for (j = 0; j < n; j++) {
+    double d = 1.e-6 * (1.0 + fabs(u[j]));
+    for (k = 0; k < n; k++) xs[k] = u[k];
+    xs[j] = u[j] + d; (*rhs)(0.0, xs, f1, n);
+    xs[j] = u[j] - d; (*rhs)(0.0, xs, f2, n);
+    for (i = 0; i < n; i++) A[i * n + j] = (f1[i] - f2[i]) / (2.0 * d);
+  }
+  for (i = 0; i < n; i++) for (j = 0; j < n; j++) cm[i + j * n] = A[i * n + j];
+  eigen(n, cm, ev, work, &ier);
+  for (i = 0; i < NAutoPar && i < 8; i++) constants[Auto_index_to_array[i]] = saved[i];
+  evaluate_derived();
+  redo_all_fun_tables();
+  if (ier == 0) {
+    for (i = 0; i < n; i++) {
+      if (ev[2 * i + 1] < -1.e-12 * (1.0 + fabs(ev[2 * i]))) continue;   /* the conjugate partner of one already listed */
+      re[ns] = ev[2 * i]; im[ns] = ev[2 * i + 1]; mag[ns] = hypot(re[ns], im[ns]); idx[ns] = ns; ns++;
+    }
+    for (i = 0; i < ns; i++) for (j = i + 1; j < ns; j++)          /* smallest modulus first */
+      if (mag[idx[j]] < mag[idx[i]]) { int t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+    nshow = ns < 3 ? ns : 3;
+    for (i = 0; i < nshow; i++) {
+      k = idx[i];
+      if (fabs(im[k]) < 1.e-9 * (1.0 + fabs(re[k]))) sprintf(tmp, "%.3g", re[k]);
+      else sprintf(tmp, "%.3g%+.3gi", re[k], im[k]);
+      if ((int)(strlen(out) + strlen(tmp) + 2) >= len) break;
+      if (out[0]) strcat(out, "  ");
+      strcat(out, tmp);
+    }
+  }
+  free(buf); free(idx);
 }

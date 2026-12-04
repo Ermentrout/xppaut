@@ -1,3 +1,4 @@
+#include "mapview.h"
 #include "xpp_script.h"
 #include "init_conds.h"
 #include "parserslow.h"
@@ -63,6 +64,8 @@ This also has the clone gadget
 #include "pop_list.h"
 #include "read_dir.h"
 #include "derived.h"
+#include "gear.h"
+#include "alleq.h"
 #include "form_ode.h"
 #include "many_pops.h"
 
@@ -124,23 +127,29 @@ extern double default_ic[MAXODE];
 
 
 
-PAR_SLIDER my_par_slide[3];
+PAR_SLIDER my_par_slide[MAX_PAR_SLIDERS];
 extern OptionsSet notAlreadySet;
 
-extern    int SLIDER1;
-extern    int SLIDER2;
-extern    int SLIDER3;
-extern   char SLIDER1VAR[20];
-extern   char SLIDER2VAR[20];
-extern   char SLIDER3VAR[20];
-extern double SLIDER1LO;
-extern double SLIDER2LO;
-extern double SLIDER3LO;
-extern double SLIDER1HI;
-extern double SLIDER2HI;
-extern double SLIDER3HI;
+extern char SLIDERVAR[MAX_PAR_SLIDERS][20];
+extern double SLIDERLO[MAX_PAR_SLIDERS];
+extern double SLIDERHI[MAX_PAR_SLIDERS];
+extern int SCALEX,SCALEY;
+extern Window main_win;
+void slider_relayout(void);
 
-
+/* number of slider rows showing (3 sliders each) and the +/- buttons that
+   add or remove a row; they live at the right end of the bottom row */
+static int n_slide_rows=1;
+static Window slide_plus=0,slide_minus=0;
+/* the global "eq" and "tr" switches next to the +/- */
+static Window slide_eqw=0,slide_trw=0,slide_allw=0,slide_sepw=0,slide_strw=0,slide_sunw=0;
+extern int SLIDEEQ,SLIDETRAJ,SLIDEALL,SLIDESEP,SLIDESTR,SLIDESUN;
+extern int SlideEqQuiet;
+extern int PAR_FOL,SHOOT,STORFLAG,POIMAP,DelayFlag,EVEC_ITER,METHOD;
+extern double TRANS,BOUND,EVEC_ERR,NEWT_ERR;
+static double slide_eq_x[MAXODE+1];   /* the last equilibrium we found */
+static int slide_eq_have=0;
+#define SLIDE_ROWH (3*(DCURYs+2)+2)
 
 extern BC_STRUCT my_bc[MAXODE];
 
@@ -369,24 +378,345 @@ char *oname;
 	return(-1);
  }
 
+int init_slider_rows(void)
+{
+  int i,last=0;
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
+    if(notAlreadySet.SLIDERN[i]==0)last=i;
+  n_slide_rows=last/SLIDERS_PER_ROW+1;
+  return n_slide_rows;
+}
+
+int slider_rows(void)
+{
+  return n_slide_rows;
+}
+
+int slider_extra_height(void)
+{
+  return (n_slide_rows-1)*SLIDE_ROWH;
+}
+
+/* narrowest main window that still shows every slider column and the +/- */
+int slider_min_width(void)
+{
+  return 10+(36*(SLIDERS_PER_ROW-1)+32+16)*DCURXs+32;
+}
+
+/* (re)position every slider.  h is the y of the bottom row; earlier rows
+   stack above it.  Rows that are not showing are unmapped. */
+/* How wide each slider box is and how far apart they sit.  When the window
+   is wide enough this is the classic layout (boxes 32 characters wide, every
+   36 characters).  When it is narrower the boxes squeeze together, down to a
+   minimum, so that all the columns and the +/- stay on screen whatever width
+   the window manager gave us. */
+static void slide_geometry(int *pitch,int *cw)
+{
+  int btn=10*DCURXs+50;                 /* room for the +/-, eq/tr, all/sep and str buttons */
+  int avail=SCALEX-10-btn;
+  int cwmin=24*DCURXs+8;
+  int p=avail/SLIDERS_PER_ROW,w;
+  if(p>=36*DCURXs){p=36*DCURXs;w=32*DCURXs;}
+  else {
+    w=p-2*DCURXs;
+    if(w>32*DCURXs)w=32*DCURXs;
+    if(w<cwmin){w=cwmin;p=w+2*DCURXs;}
+  }
+  *pitch=p;
+  *cw=w;
+}
+
+/* put the pieces inside one slider box where they belong for width cw */
+static void layout_slider_children(PAR_SLIDER *p,int cw)
+{
+  int xs=(cw-p->l)/2;
+  XMoveResizeWindow(display,p->top,2,2,cw-6,DCURYs);
+  XMoveWindow(display,p->slide,xs,DCURYs+5);
+  XMoveWindow(display,p->go,xs+p->l+4,DCURYs+5);
+  XMoveWindow(display,p->right,cw-12*DCURXs-4,2*DCURYs+3);
+}
+
+/* (re)position every slider.  h is the y of the bottom row; earlier rows
+   stack above it.  Rows that are not showing are unmapped. */
+static void place_slide_windows(int h)
+{
+  int i,row,col,y,bx,pitch,cw;
+  slide_geometry(&pitch,&cw);
+  for(i=0;i<MAX_PAR_SLIDERS;i++){
+    row=i/SLIDERS_PER_ROW;
+    col=i%SLIDERS_PER_ROW;
+    y=h-(n_slide_rows-1-row)*SLIDE_ROWH;
+    XMoveResizeWindow(display,my_par_slide[i].main,10+pitch*col,
+		      y,cw,3*(DCURYs+2));
+    layout_slider_children(&my_par_slide[i],cw);
+    if(row<n_slide_rows)
+      XMapWindow(display,my_par_slide[i].main);
+    else
+      XUnmapWindow(display,my_par_slide[i].main);
+  }
+  if(slide_plus==0)return;
+  bx=10+pitch*(SLIDERS_PER_ROW-1)+cw+4;
+  XMoveWindow(display,slide_plus,bx,h+2);
+  XMoveWindow(display,slide_minus,bx,h+DCURYs+6);
+  if(slide_eqw!=0){
+    int bx2=bx+2*DCURXs+10;
+    XMoveWindow(display,slide_eqw,bx2,h+2);
+    XMoveWindow(display,slide_trw,bx2,h+DCURYs+6);
+    XMoveWindow(display,slide_allw,bx2+2*DCURXs+10,h+2);
+    XMoveWindow(display,slide_sepw,bx2+2*DCURXs+10,h+DCURYs+6);
+    XMoveWindow(display,slide_strw,bx2+5*DCURXs+20,h+2);
+    XMoveWindow(display,slide_sunw,bx2+5*DCURXs+20,h+DCURYs+6);
+  }
+  if(n_slide_rows<MAX_SLIDER_ROWS)
+    XMapWindow(display,slide_plus);
+  else
+    XUnmapWindow(display,slide_plus);
+  if(n_slide_rows>1)
+    XMapWindow(display,slide_minus);
+  else
+    XUnmapWindow(display,slide_minus);
+}
+
 void create_par_sliders(base,x0,h0)
      Window base;
      int x0,h0;
 {
   int i;
-   for(i=0;i<3;i++)
-    make_par_slider(base,x0+i*36*DCURXs,h0,100,i);
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
+    make_par_slider(base,x0+10+(i%SLIDERS_PER_ROW)*36*DCURXs,h0,100,i);
+  slide_plus=make_window(base,0,0,2*DCURXs+4,DCURYs+2,1);
+  slide_minus=make_window(base,0,0,2*DCURXs+4,DCURYs+2,1);
+  slide_eqw=make_window(base,0,0,2*DCURXs+6,DCURYs+2,1);
+  slide_trw=make_window(base,0,0,2*DCURXs+6,DCURYs+2,1);
+  slide_allw=make_window(base,0,0,3*DCURXs+6,DCURYs+2,1);
+  slide_sepw=make_window(base,0,0,3*DCURXs+6,DCURYs+2,1);
+  slide_strw=make_window(base,0,0,3*DCURXs+6,DCURYs+2,1);
+  slide_sunw=make_window(base,0,0,3*DCURXs+6,DCURYs+2,1);
+  place_slide_windows(h0);
+}
+
+/* the + / - buttons: add or remove a row of sliders.  The plot gives up
+   (or gets back) the room, and the window grows when a row is added. */
+void slider_change_rows(int delta)
+{
+  int nr=n_slide_rows+delta;
+  if(nr<1||nr>MAX_SLIDER_ROWS)return;
+  n_slide_rows=nr;
+  slider_relayout();
+  if(delta>0)
+    XResizeWindow(display,main_win,SCALEX,SCALEY+SLIDE_ROWH);
 }
 
 void resize_par_slides(h)
      int h;
 {
-  int i;
-   for(i=0;i<3;i++)
-   {
-	XMoveResizeWindow(display,my_par_slide[i].main,10+36*i*DCURXs,
-		      h,32*DCURXs,3*(DCURYs+2));
-   }
+  place_slide_windows(h);
+}
+
+/* find a parameter or variable by name; fills in type, index, its current
+   value and its name spelled the way the model spells it */
+static int slide_lookup(char *name,int *type,int *idx,double *val,char *canon)
+{
+  int k;
+  k=find_user_name(PARAMBOX,name);
+  if(k>=0){
+    *type=PARAMBOX;
+    *idx=k;
+    get_val(upar_names[k],val);
+    strcpy(canon,upar_names[k]);
+    return 1;
+  }
+  k=find_user_name(ICBOX,name);
+  if(k>=0&&k<NODE+NMarkov){
+    *type=ICBOX;
+    *idx=k;
+    *val=last_ic[k];
+    strcpy(canon,uvar_names[k]);
+    return 1;
+  }
+  return 0;
+}
+
+/* a range that contains val, for a parameter we know nothing else about */
+static void slide_default_range(double val,double *lo,double *hi)
+{
+  if(val>0){*lo=0.0;*hi=2.0*val;}
+  else if(val<0){*lo=2.0*val;*hi=0.0;}
+  else {*lo=-1.0;*hi=1.0;}
+}
+
+/* The equilibrium switch is for flows.  It is not offered for delay
+   equations (different code) or for maps (METHOD 0), where the manifolds
+   take far too long to recompute at every step of a drag. */
+static int slide_eq_available(void)
+{
+  return (DelayFlag==0&&METHOD!=0);
+}
+
+/* "all" needs a flow with exactly two variables (it uses the nullclines'
+   planar geometry); everywhere else eq follows a single equilibrium */
+static int slide_all_available(void)
+{
+  return (slide_eq_available()&&NODE==2&&NMarkov==0);
+}
+
+/* a small on/off button: filled in when on */
+static void draw_slide_toggle(Window w,char *label,int on)
+{
+  XSetWindowBackground(display,w,on?MyForeColor:MyBackColor);
+  XClearWindow(display,w);
+  XSetForeground(display,small_gc,on?MyBackColor:MyForeColor);
+  XDrawString(display,w,small_gc,3,CURY_OFFs,label,strlen(label));
+  XSetForeground(display,small_gc,MyForeColor);
+}
+
+/* Find the equilibrium for the current parameters and draw its stable and
+   unstable manifolds, the way Sing pts does, but with no questions asked and
+   no error boxes.  It starts from the equilibrium found last time so that it
+   follows the same branch while the slider moves; if that fails it tries the
+   initial conditions. */
+static void slide_equilibrium(void)
+{
+  double xg[MAXODE+1];
+  int ierr=1,ok=0,i;
+  int oldfol=PAR_FOL,oldshoot=SHOOT,oldstor=STORFLAG,oldpoi=POIMAP;
+  double oldtrans=TRANS;
+  float stab=0.0;
+  char msg[256],tmp[64];
+
+  evaluate_derived();
+  redo_all_fun_tables();
+  if(SLIDEALL&&slide_all_available()){
+    /* every equilibrium in the plot window (planar flows) */
+    int ns,nsd,nu,count;
+    char *why="";
+    count=all_equilibria_2d(1,SLIDESEP,SLIDESTR,SLIDESUN,&ns,&nsd,&nu,&why);
+    if(count<0)
+      bottom_msg(2,why);
+    else if(count==0)
+      bottom_msg(2,"No equilibria in the plot window");
+    else {
+      sprintf(msg,"%d equilibria: %d stable, %d saddle, %d unstable",
+              count,ns,nsd,nu);
+      bottom_msg(2,msg);
+    }
+    return;
+  }
+  SlideEqQuiet=1;
+  PAR_FOL=1;      /* no prompts; draw the invariant sets */
+  SHOOT=1;
+  STORFLAG=0;
+  POIMAP=0;
+  TRANS=0.0;
+  if(slide_eq_have){
+    for(i=0;i<NODE;i++)xg[i]=slide_eq_x[i];
+    do_sing(xg,NEWT_ERR,EVEC_ERR,BOUND,EVEC_ITER,NODE,&ierr,&stab);
+    ok=(ierr==0);
+  }
+  if(!ok){
+    get_ic(2,xg);
+    do_sing(xg,NEWT_ERR,EVEC_ERR,BOUND,EVEC_ITER,NODE,&ierr,&stab);
+    ok=(ierr==0);
+  }
+  SlideEqQuiet=0;
+  PAR_FOL=oldfol;
+  SHOOT=oldshoot;
+  STORFLAG=oldstor;
+  POIMAP=oldpoi;
+  TRANS=oldtrans;
+  if(ok){
+    for(i=0;i<NODE;i++)slide_eq_x[i]=xg[i];
+    slide_eq_have=1;
+    strcpy(msg,"Equilibrium:");
+    for(i=0;i<NODE&&i<4;i++){
+      sprintf(tmp," %s=%.5g",uvar_names[i],xg[i]);
+      strcat(msg,tmp);
+    }
+    sprintf(tmp,"   (%d unstable)",(int)stab);
+    strcat(msg,tmp);
+    bottom_msg(2,msg);
+  }
+  else {
+    slide_eq_have=0;
+    bottom_msg(2,"No equilibrium found for these parameters");
+  }
+}
+
+/* redraw the plot for the slider's new setting.  With the eq switch on (and a
+   parameter, not a variable, on the slider) this is the equilibrium and its
+   manifolds, and the trajectory only if the tr switch is on too. */
+static void slide_update_plot(int use_eq)
+{
+  int sp=SuppressBounds;
+  clr_all_scrns();
+  redraw_dfield();
+  create_new_cline();
+  draw_label(draw_win);
+  SuppressBounds=1;
+  if(use_eq){
+    if(SLIDETRAJ)run_now();
+    slide_equilibrium();
+  }
+  else {
+    if(SLIDEEQ&&slide_eq_available())  /* eq is on but this is a variable slider: say why */
+      bottom_msg(2,"Variable slider: trajectory only");
+    run_now();
+  }
+  SuppressBounds=sp;
+  map_overlay_redraw();
+}
+
+static void slide_toggle(int which)
+{
+  if(which==0){
+    if(!slide_eq_available()){
+      SLIDEEQ=0;   /* e.g. preset with @ SLIDEEQ=1: it never applied */
+      if(DelayFlag)
+        bottom_msg(2,"Slider equilibria are not available for delay equations");
+      else
+        bottom_msg(2,"Slider equilibria are not available for maps (the manifolds take too long)");
+      return;
+    }
+    SLIDEEQ=1-SLIDEEQ;
+    slide_eq_have=0;
+  }
+  else if(which==1)
+    SLIDETRAJ=1-SLIDETRAJ;
+  else if(which==2){
+    if(!slide_all_available()){
+      SLIDEALL=0;
+      bottom_msg(2,"'all' needs a flow with exactly two variables");
+      return;
+    }
+    SLIDEALL=1-SLIDEALL;
+  }
+  else if(which==3)
+    SLIDESEP=1-SLIDESEP;
+  else if(which==4){   /* strong stable manifolds of stable nodes (with all) */
+    if(!slide_all_available()){
+      SLIDESTR=0;
+      bottom_msg(2,"'str' needs a flow with exactly two variables");
+      return;
+    }
+    SLIDESTR=1-SLIDESTR;
+  }
+  else {   /* 5: strong unstable manifolds of unstable nodes (with all) */
+    if(!slide_all_available()){
+      SLIDESUN=0;
+      bottom_msg(2,"'sun' needs a flow with exactly two variables");
+      return;
+    }
+    SLIDESUN=1-SLIDESUN;
+  }
+  draw_slide_toggle(slide_eqw,"eq",SLIDEEQ&&slide_eq_available());
+  draw_slide_toggle(slide_trw,"tr",SLIDETRAJ);
+  draw_slide_toggle(slide_allw,"all",SLIDEALL&&slide_all_available());
+  draw_slide_toggle(slide_sepw,"sep",SLIDESEP);
+  draw_slide_toggle(slide_strw,"str",SLIDESTR&&slide_all_available());
+  draw_slide_toggle(slide_sunw,"sun",SLIDESUN&&slide_all_available());
+  if(which==1&&!SLIDEEQ)return;   /* tr only matters when eq is on */
+  if(which>=2&&!SLIDEEQ)return;   /* so do all and sep */
+  slide_update_plot(SLIDEEQ&&slide_eq_available());
 }
 
 void slide_button_press(w)
@@ -394,48 +724,141 @@ void slide_button_press(w)
 
 {
   int i;
-  for(i=0;i<3;i++)
+  if(w==slide_eqw){slide_toggle(0);return;}
+  if(w==slide_trw){slide_toggle(1);return;}
+  if(w==slide_allw){slide_toggle(2);return;}
+  if(w==slide_sepw){slide_toggle(3);return;}
+  if(w==slide_strw){slide_toggle(4);return;}
+  if(w==slide_sunw){slide_toggle(5);return;}
+  if(w==slide_plus){slider_change_rows(1);return;}
+  if(w==slide_minus){slider_change_rows(-1);return;}
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
     do_slide_button(w,&my_par_slide[i]);
 }
 
+/* Clicking a name in the Par or IC window attaches that parameter/variable
+   to the first free slider, as if it had been picked in the slider's own
+   dialog.  If every showing slider is taken a new row is added.  If the name
+   is already on a slider, that slider is flashed instead. */
+void attach_slider(int type,int index)
+{
+  int i,k=-1;
+  double val,lo,hi;
+  PAR_SLIDER *p;
+  char *name;
+  if(type==PARAMBOX){
+    if(index<0||index>=NUPAR)return;
+    name=upar_names[index];
+    get_val(name,&val);
+  }
+  else if(type==ICBOX){
+    if(index<0||index>=NODE+NMarkov)return;
+    name=uvar_names[index];
+    val=last_ic[index];
+  }
+  else return;
+
+  /* already there?  then just point at it */
+  for(i=0;i<MAX_PAR_SLIDERS;i++){
+    p=&my_par_slide[i];
+    if(p->use&&p->type==type&&p->index==index){
+      XSetWindowBorderWidth(display,p->main,4);
+      XFlush(display);
+      waitasec(300);
+      XSetWindowBorderWidth(display,p->main,1);
+      XFlush(display);
+      return;
+    }
+  }
+
+  /* first free slider among the rows that are showing */
+  for(i=0;i<n_slide_rows*SLIDERS_PER_ROW;i++)
+    if(my_par_slide[i].use==0){k=i;break;}
+  if(k<0){
+    if(n_slide_rows>=MAX_SLIDER_ROWS){
+      err_msg("All sliders are in use");
+      return;
+    }
+    k=n_slide_rows*SLIDERS_PER_ROW;   /* first slider of the new row */
+    slider_change_rows(1);
+  }
+  p=&my_par_slide[k];
+  p->type=type;
+  p->index=index;
+  strcpy(p->parname,name);
+  p->val=val;
+  slide_default_range(val,&lo,&hi);
+  p->lo=lo;
+  p->hi=hi;
+  p->use=1;
+  set_slide_pos(p);
+  redraw_slide(p);
+}
+
+/* While the "Set Sliders" form is up, this runs as the person leaves the
+   Par/Var field.  If the name is new, the value is filled in from the
+   model right away and Low/High are set to a range around it. */
+static char slide_hook_last[64];
+
+static void slide_field_hook(int field,int n,char values[][MAX_LEN_SBOX])
+{
+  int type,idx;
+  double val,lo,hi;
+  char canon[20];
+  if(field!=0||n<4)return;
+  if(strcmp(values[0],slide_hook_last)==0)return;
+  strncpy(slide_hook_last,values[0],63);
+  slide_hook_last[63]=0;
+  if(!slide_lookup(values[0],&type,&idx,&val,canon))return;
+  strcpy(values[0],canon);
+  strcpy(slide_hook_last,canon);
+  sprintf(values[1],"%.16g",val);
+  slide_default_range(val,&lo,&hi);
+  sprintf(values[2],"%.8g",lo);
+  sprintf(values[3],"%.8g",hi);
+}
+
 void do_slide_button(w,p)
-     int w;
+     Window w;
      PAR_SLIDER *p;
 
 {
   static char *n[]={"*3Par/Var","Value","Low","High"};
   char values[4][MAX_LEN_SBOX];
-  int status;
-  double lo,hi,val;
+  char canon[20];
+  int status,type,idx;
+  double lo,hi,val,cur;
   if(w==p->go&&p->use==1)
     run_now();
 
 
   if(w!=p->top)return;
   strcpy(values[0],p->parname);
+  if(p->use){  /* show what the model has right now */
+    if(p->type==ICBOX)cur=last_ic[p->index];
+    else get_val(p->parname,&cur);
+    p->val=cur;
+  }
   sprintf(values[1],"%.16g",p->val);
   sprintf(values[2],"%.16g",p->lo);
   sprintf(values[3],"%.16g",p->hi);
+  strncpy(slide_hook_last,p->use?p->parname:"",63);
+  slide_hook_last[63]=0;
+  sbox_field_hook=slide_field_hook;
   status=do_string_box(4,4,1,"Set Sliders",n,values,35);
+  sbox_field_hook=NULL;
   if(status==0)return;
   if(strlen(values[0])==0){ /* empty string cancels */
     p->use=0;
+    redraw_slide(p);
     return;
   }
-  status=find_user_name(PARAMBOX,values[0]);
-  if(status==-1){
-    status=find_user_name(ICBOX,values[0]);
-    if(status==-1){
-      err_msg("Not a parameter or variable !");
-      return;
-    }
-    p->type=ICBOX;
-    p->index=status;
+  if(!slide_lookup(values[0],&type,&idx,&cur,canon)){
+    err_msg("Not a parameter or variable !");
+    return;
   }
-  else {
-    p->type=PARAMBOX;
-    p->index=status;
-  }
+  p->type=type;
+  p->index=idx;
   lo=atof(values[2]);
   hi=atof(values[3]);
   val=atof(values[1]);
@@ -446,7 +869,7 @@ void do_slide_button(w,p)
   p->val=val;
   p->hi=hi;
   p->lo=lo;
-  strcpy(p->parname,values[0]);
+  strcpy(p->parname,canon);
   set_val(p->parname,val);
   if(p->type==ICBOX)
     last_ic[p->index]=val;
@@ -455,8 +878,6 @@ void do_slide_button(w,p)
   p->use=1;
   set_slide_pos(p);
   redraw_slide(p);
-
-  
 }
 
 
@@ -1289,7 +1710,7 @@ void reset_sliders()
   int i;
   double val;
   PAR_SLIDER *p;
-  for(i=0;i<3;i++){
+  for(i=0;i<MAX_PAR_SLIDERS;i++){
     p=&my_par_slide[i];
     if(p->use){
       if(p->type==ICBOX)
@@ -1329,12 +1750,12 @@ void slide_release(w)
      Window w;
 {
   int i;
-  for(i=0;i<3;i++)
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
     do_slide_release(w,&my_par_slide[i]);
 }
 
 void do_slide_release(w,p)
-     int w;
+     Window w;
      PAR_SLIDER *p;
 {
   if(p->use==0)return;
@@ -1358,7 +1779,7 @@ void slider_motion(ev)
   w=ev.xmotion.window;
   x=ev.xmotion.x;
   /* printf(" state=%d\n",ev.xmotion.state); */
-  for(i=0;i<3;i++)
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
     do_slide_motion(w,x,&my_par_slide[i],ev.xmotion.state);
 }
 
@@ -1368,7 +1789,6 @@ void do_slide_motion(w,x,p,s)
      Window w;
      int x,s;
 {
-  int sp=SuppressBounds;
   if(w==p->slide){
     p->pos=x;
     if(x<2)
@@ -1382,13 +1802,8 @@ void do_slide_motion(w,x,p,s)
       set_val(p->parname,p->val);
         if(p->type==ICBOX)
       last_ic[p->index]=p->val;
-	if(s<300) {clr_all_scrns();
-	redraw_dfield();
-	create_new_cline();
-	draw_label(draw_win);
-	SuppressBounds=1;
-	run_now();
-	SuppressBounds=sp;}
+	if(s<300)
+	  slide_update_plot(SLIDEEQ&&p->type==PARAMBOX&&slide_eq_available());
     }
   }
 }
@@ -1400,7 +1815,10 @@ void enter_slides(w,val)
      int val;
 {
   int i;
-  for(i=0;i<3;i++)
+  if(w==slide_plus||w==slide_minus||w==slide_eqw||w==slide_trw||
+     w==slide_allw||w==slide_sepw||w==slide_strw||w==slide_sunw)
+    XSetWindowBorderWidth(display,w,val+1);
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
     enter_slider(w,&my_par_slide[i],val);
 }
 
@@ -1419,7 +1837,20 @@ void expose_slides(w)
      Window w;
 {
   int i;
-  for(i=0;i<3;i++)
+  if(w==slide_eqw){draw_slide_toggle(w,"eq",SLIDEEQ&&slide_eq_available());return;}
+  if(w==slide_trw){draw_slide_toggle(w,"tr",SLIDETRAJ);return;}
+  if(w==slide_allw){draw_slide_toggle(w,"all",SLIDEALL&&slide_all_available());return;}
+  if(w==slide_sepw){draw_slide_toggle(w,"sep",SLIDESEP);return;}
+  if(w==slide_strw){draw_slide_toggle(w,"str",SLIDESTR&&slide_all_available());return;}
+  if(w==slide_sunw){draw_slide_toggle(w,"sun",SLIDESUN&&slide_all_available());return;}
+  if(w==slide_plus||w==slide_minus){
+    int cx=DCURXs+2,cy=(DCURYs+2)/2,r=DCURXs/2+1;
+    XDrawLine(display,w,small_gc,cx-r,cy,cx+r,cy);
+    if(w==slide_plus)
+      XDrawLine(display,w,small_gc,cx,cy-r,cx,cy+r);
+    return;
+  }
+  for(i=0;i<MAX_PAR_SLIDERS;i++)
     expose_slider(w,&my_par_slide[i]);
 }
 
@@ -1493,54 +1924,54 @@ void make_par_slider(base,x,y,width,index)
   int mainhgt=3*(DCURYs+2);
   int mainwid=32*DCURXs;
   int xs;
-    Window w;
+  int type,idx;
+  double val,lo,hi;
+  char canon[20];
+  Window w;
+  PAR_SLIDER *p=&my_par_slide[index];
   if(mainwid<(width+4))mainwid=width+4;
 
-  w=make_plain_window(base,x,y,mainwid,mainhgt,1);
-  my_par_slide[index].main=w;
+  /* unmapped: place_slide_windows() shows the rows that are in use */
+  w=make_plain_unmapped_window(base,x,y,mainwid,mainhgt,1);
+  p->main=w;
   xs=(mainwid-width-4)/2;
-  my_par_slide[index].slide=make_window(w,xs,DCURYs+5,width+4,DCURYs-4,1);
-  my_par_slide[index].go=make_window(w,xs+width+8,DCURYs+5,3*DCURXs,DCURYs-3,1);
-  my_par_slide[index].top=make_window(w,2,2,mainwid-6,DCURYs,1);
-  my_par_slide[index].left=make_window(w,2,2*DCURYs+3,12*DCURXs,DCURYs,0);
-  my_par_slide[index].right=make_window(w,mainwid-12*DCURXs-4,2*DCURYs+3,
+  p->slide=make_window(w,xs,DCURYs+5,width+4,DCURYs-4,1);
+  p->go=make_window(w,xs+width+8,DCURYs+5,3*DCURXs,DCURYs-3,1);
+  p->top=make_window(w,2,2,mainwid-6,DCURYs,1);
+  p->left=make_window(w,2,2*DCURYs+3,12*DCURXs,DCURYs,0);
+  p->right=make_window(w,mainwid-12*DCURXs-4,2*DCURYs+3,
 					12*DCURXs,DCURYs,0);
-  my_par_slide[index].lo=0.0;
-  my_par_slide[index].hi=1.0;
-  my_par_slide[index].val=0.5;
-  my_par_slide[index].use=0;
-  my_par_slide[index].l=width+4;
-  my_par_slide[index].pos=(width+4)/2;
-  my_par_slide[index].parname[0]=0;
-  my_par_slide[index].hgt=DCURYs-4;
-  
-  if ((notAlreadySet.SLIDER1==0) && (index==0))
-  {
-  	strcpy(my_par_slide[index].parname,SLIDER1VAR);
-	my_par_slide[index].use=1;
-	my_par_slide[index].lo=SLIDER1LO;
-	my_par_slide[index].hi=SLIDER1HI;
-	get_val(my_par_slide[index].parname,&my_par_slide[index].val);
+  p->lo=0.0;
+  p->hi=1.0;
+  p->val=0.5;
+  p->use=0;
+  p->type=PARAMBOX;
+  p->index=0;
+  p->l=width+4;
+  p->pos=(width+4)/2;
+  p->parname[0]=0;
+  p->hgt=DCURYs-4;
+
+  /* set from  @ S<n>=name, SLO<n>=low, SHI<n>=high  */
+  if(notAlreadySet.SLIDERN[index]==0){
+    if(slide_lookup(SLIDERVAR[index],&type,&idx,&val,canon)){
+      strcpy(p->parname,canon);
+      p->type=type;
+      p->index=idx;
+      p->val=val;
+      slide_default_range(val,&lo,&hi);
+      if(notAlreadySet.SLIDERNLO[index]==0)lo=SLIDERLO[index];
+      if(notAlreadySet.SLIDERNHI[index]==0)hi=SLIDERHI[index];
+      if(hi<=lo)slide_default_range(val,&lo,&hi);
+      p->lo=lo;
+      p->hi=hi;
+      p->use=1;
+      set_slide_pos(p);
+    }
+    else
+      plintf("Slider %d: %s is not a parameter or variable\n",index+1,
+	     SLIDERVAR[index]);
   }
-  
-  if ((notAlreadySet.SLIDER2==0) && (index==1))
-  {
-  	strcpy(my_par_slide[index].parname,SLIDER2VAR);
-	my_par_slide[index].use=1;
-	my_par_slide[index].lo=SLIDER2LO;
-	my_par_slide[index].hi=SLIDER2HI;
-	get_val(my_par_slide[index].parname,&my_par_slide[index].val);
-  }
-  
-  if ((notAlreadySet.SLIDER3==0) && (index==2))
-  {
-  	strcpy(my_par_slide[index].parname,SLIDER3VAR);
-	my_par_slide[index].use=1;
-	my_par_slide[index].lo=SLIDER3LO;
-	my_par_slide[index].hi=SLIDER3HI;
-	get_val(my_par_slide[index].parname,&my_par_slide[index].val);
-  }
-  
 }
 
  
@@ -1617,85 +2048,89 @@ void initialize_box()
 }
 
 
+/* One row of a parameter/IC/BC/delay box: name, editable value, and (ICs
+   only) the little mark window. */
+static void make_box_row(BoxList *b,int i)
+{
+  int wid1=16*DCURXs,wid2=22*DCURXs,hgt=DCURYs+4;
+  int x=DCURXs;
+  int y=DCURYs+(hgt+4)*i+1.5*hgt;
+  b->w[i]=make_plain_window(b->base,x,y,wid1,hgt,0);
+  b->we[i]=make_plain_window(b->base,x+wid1+2,y,wid2,hgt,1);
+  XSelectInput(display,b->w[i],BOXEVENT);
+  if(b->type==ICBOX)
+    b->ck[i]=make_plain_window(b->base,1,y,6,DCURYs,1);
+}
+
+/* height of a box window that shows nrow rows (see make_box_list_window) */
+static int box_height_for_rows(int nrow)
+{
+  int hgt=DCURYs+4;
+  return (nrow+4)*(hgt+4)+2*hgt;
+}
+
+/* The window manager lets the person drag the box to any height between the
+   limits we gave it.  Change the number of rows IN PLACE: the window the
+   person is dragging stays the same window, so the drag keeps working. */
+static void resize_box_rows(BoxList *b,int nrow)
+{
+  int i,hgt=DCURYs+4,y,old=b->nwin,oldn0=b->n0;
+  if(nrow==old)return;
+  if(nrow<old){
+    for(i=nrow;i<old;i++){
+      XDestroyWindow(display,b->w[i]);
+      XDestroyWindow(display,b->we[i]);
+      if(b->type==ICBOX)XDestroyWindow(display,b->ck[i]);
+    }
+  }
+  else {
+    for(i=old;i<nrow;i++)
+      make_box_row(b,i);
+  }
+  b->nwin=nrow;
+  if(b->n0+b->nwin>b->n)b->n0=b->n-b->nwin;
+  if(b->n0<0)b->n0=0;
+  if(HotBox==b&&(HotBoxItem>=nrow||b->n0!=oldn0))
+    HotBoxItem=-1;
+  if(b->type==ICBOX){
+    y=DCURYs+(hgt+4)*nrow+1.5*hgt;
+    XMoveWindow(display,b->xvt,(b->minwid-24)/3,y);
+    XMoveWindow(display,b->pp,(b->minwid-24)/3+6*DCURXs,y);
+    XMoveWindow(display,b->arr,(b->minwid-24)/3+12*DCURXs,y);
+  }
+  XFlush(display);
+  /* the old windows that are still there show different items if the list
+     slid; the new ones get expose events of their own */
+  for(i=b->n0;i<b->n0+old&&i<b->n0+nrow;i++)
+    draw_one_box(*b,i);
+  if(b->type==ICBOX){
+    for(i=0;i<b->nwin;i++){
+      if(b->isck[i+b->n0])
+	XDrawString(display,b->ck[i],small_gc,0,CURY_OFFs,"*",1);
+      else
+	XClearWindow(display,b->ck[i]);
+    }
+  }
+}
+
 void resize_par_box(win)
 Window win;
 {
   unsigned int h,w;
   int nwin;
-  int ok=0;
-  BoxList *b;
-  
-  
-  
-  if(ICBox.xuse==1&&win==ICBox.base){
-    ok=1;
-    b=&ICBox;
-    get_new_size(win,&w,&h);
-    get_nrow_from_hgt(h,&nwin,(int*)&w);
+  BoxList *b=NULL;
 
-  }
-  
-  if(ParamBox.xuse==1&&win==ParamBox.base){
-    ok=2;
-    b=&ParamBox;
-    /* waitasec(ClickTime); */
-    
-    get_new_size(win,&w,&h);
-    get_nrow_from_hgt(h,&nwin,(int*)&w);
-  }
-  if(BCBox.xuse==1&&win==BCBox.base){
-    ok=3;
-    b=&BCBox;
-    get_new_size(win,&w,&h);
-    get_nrow_from_hgt(h,&nwin,(int*)&w);
+  if(ICBox.xuse==1&&win==ICBox.base)b=&ICBox;
+  else if(ParamBox.xuse==1&&win==ParamBox.base)b=&ParamBox;
+  else if(BCBox.xuse==1&&win==BCBox.base)b=&BCBox;
+  else if(DelayBox.xuse==1&&win==DelayBox.base)b=&DelayBox;
+  if(b==NULL)return;
 
-  }
-  if(DelayBox.xuse==1&&win==DelayBox.base){
-    ok=4;
-    b=&DelayBox;
-    get_new_size(win,&w,&h);
-    get_nrow_from_hgt(h,&nwin,(int*)&w);
-
-  }
-  if(ok==0)return;
+  get_new_size(win,&w,&h);
+  get_nrow_from_hgt(h,&nwin,(int*)&w);
   if(nwin>b->n)nwin=b->n;
-  
-  
-  if(nwin==b->nwin)return;
-  
-  
-  b->nwin=nwin;
-  
-  
-  b->n0=(b->n-b->nwin);
- /* b->n0=0;This is a work-around for the following bug (still happening):
-             i) User scrolls to bottom of parameter list
-	     ii) then resizes window
-	     iii) then Segmentation Fault
-*/
-  
-  switch(ok)
-    {
-    case 1:
-
-      destroy_box(&ICBox);
-
-      make_new_ic_box();
-
-      break;
-    case 2:
-      destroy_box(&ParamBox);
-      make_new_param_box();
-      break;
-    case 3:
-      destroy_box(&BCBox);
-      make_new_bc_box();
-      break;
-    case 4:
-      destroy_box(&DelayBox);
-      make_new_delay_box();
-      break;
-    }
+  if(nwin<1)nwin=1;
+  resize_box_rows(b,nwin);
 }
  
 /* this returns the fixed width, the number of entries
@@ -1709,7 +2144,8 @@ void get_nrow_from_hgt(h,n,w)
 {
  int hgt=DCURYs+4;
  *w=28*DCURXs;
-  *n= h/(hgt+4)-5;
+ /* inverse of  h=(n+4)*(hgt+4)+2*hgt  */
+  *n= (h-2*hgt)/(hgt+4)-4;
 }
 
 void destroy_box(BoxList *b)
@@ -1752,7 +2188,7 @@ int nrow,n;
  int x,y;
  int xb1,xb2,xb3,xb4;
  int i,wid1,wid2;
- int width,height,wid,hgt;
+ int width,height,wid,hgt,minrows;
  
  
  
@@ -1769,31 +2205,33 @@ int nrow,n;
  wid2=22*DCURXs;
  wid=wid1+wid2+DCURXs;
  hgt=DCURYs+4;
- height=(nrow+4)*(hgt+4)+2*hgt;
+ height=box_height_for_rows(nrow);
  width=wid+8*DCURXs;
  b->minwid=width;
- b->minhgt=height; 
+ minrows=(n<3)?n:3;
+ b->minhgt=box_height_for_rows(minrows);
  base=make_plain_window(RootWindow(display,screen),0,0,width,height,4);
  b->base=base;
  XStringListToTextProperty(&b->wname,1,&winname);
  XStringListToTextProperty(&b->iname,1,&iconame);
- size_hints.flags=PPosition|PSize|PMinSize;
+ size_hints.flags=PPosition|PSize|PMinSize|PMaxSize;
  size_hints.x=0;
  size_hints.y=0;
  size_hints.width=width;
  size_hints.height=height;
  size_hints.min_width=width;
- size_hints.min_height=height;
-  size_hints.max_width=width; 
- size_hints.max_height=height; 
+ size_hints.min_height=b->minhgt;
+ size_hints.max_width=width; 
+ size_hints.max_height=box_height_for_rows(n); 
  XClassHint class_hints;
  class_hints.res_name="";
  class_hints.res_class="";
  XSetWMProperties(display,base,&winname,&iconame,NULL,0,&size_hints,NULL,&class_hints);
- b->w = (Window *)malloc(nrow*sizeof(Window));
- b->we = (Window *)malloc(nrow*sizeof(Window));
+ /* room for every row: the person can drag the window taller */
+ b->w = (Window *)malloc(n*sizeof(Window));
+ b->we = (Window *)malloc(n*sizeof(Window));
  if(type==ICBOX){
-   b->ck=(Window *)malloc(nrow*sizeof(Window));
+   b->ck=(Window *)malloc(n*sizeof(Window));
    b->isck=(int *)malloc(n*sizeof(int));
    for(i=0;i<n;i++)
      b->isck[i]=0;
@@ -1836,17 +2274,8 @@ int nrow,n;
   b->pgup=make_icon_window(base,xb1,1.75*DCURYs,32,24,1,0,0,pageup_bits);
   b->pgdn=make_icon_window(base,xb1,1.75*DCURYs+72+9,32,24,1,0,0,pagedn_bits);
 
- for(i=0;i<nrow;i++){
-        x=DCURXs;
-	y=DCURYs+(hgt+4)*i+1.5*hgt;
-	b->w[i]=make_plain_window(base,x,y,wid1,hgt,0);
-	b->we[i]=make_plain_window(base,x+wid1+2,y,wid2,hgt,1);
-	 XSelectInput(display,b->w[i],BOXEVENT);
-        if(type==ICBOX){
-	  b->ck[i]=make_plain_window(base,1,y,6,DCURYs,1);
-	}
-
-	}
+ for(i=0;i<nrow;i++)
+   make_box_row(b,i);
 
  y=DCURYs+(hgt+4)*nrow+1.5*hgt;
  x=(width-24)/3;
@@ -2122,6 +2551,13 @@ if(ICBox.xuse)box_enter(ICBox,w,val);
  if(DelayBox.xuse)box_enter(DelayBox,w,val);
  if(ICBox.xuse&&(w==ICBox.xvt||w==ICBox.pp||w==ICBox.arr))
    XSetWindowBorderWidth(display,w,val);
+ /* the names in the Par and IC windows are clickable: outline on hover */
+ if(ParamBox.xuse)
+   for(i=0;i<ParamBox.nwin;i++)
+     if(w==ParamBox.w[i])XSetWindowBorderWidth(display,w,(val==2)?1:0);
+ if(ICBox.xuse)
+   for(i=0;i<ICBox.nwin;i++)
+     if(w==ICBox.w[i])XSetWindowBorderWidth(display,w,(val==2)?1:0);
  if(ICBox.xuse==0)return;
  for(i=0;i<ICBox.nwin;i++)
    if(w==ICBox.ck[i])
@@ -2277,6 +2713,14 @@ void do_box_button(b,w)
      HotBox=b;
      draw_editable(w,b->value[i+b->n0],b->off[i+b->n0],b->pos[i+b->n0],b->mc);
    }
+ }
+    
+ if(b->type==PARAMBOX||b->type==ICBOX){
+   for(i=0;i<b->nwin;i++)
+     if(w==b->w[i]){
+       attach_slider(b->type,i+b->n0);
+       break;
+     }
  }
     
  if(b->type==ICBOX){
@@ -2492,6 +2936,7 @@ void   redo_stuff()
    re_evaluate_kernels();
 	  redo_all_fun_tables();
         evaluate_derived();
+  map_cobweb_refresh();
 }
 	
 
@@ -2501,6 +2946,7 @@ void   set_default_ics()
   for(i=0;i<NODE+NMarkov;i++)
     last_ic[i]=default_ic[i];
    redraw_ics();
+   map_cobweb_refresh();
 }
 
   
@@ -2519,6 +2965,7 @@ void   set_default_params()
  redraw_params();
  re_evaluate_kernels();
  redo_all_fun_tables(); 
+ map_cobweb_refresh();
  }
 	
 
@@ -2813,6 +3260,7 @@ void load_entire_box(b)
     redo_all_fun_tables();
     reset_sliders();
   }
+  if(b->type==PARAMBOX||b->type==ICBOX)map_cobweb_refresh();
   if(b->type==DELAYBOX){
    do_init_delay(DELAY);
   }

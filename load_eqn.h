@@ -3,6 +3,13 @@
 
 #include <stdio.h>
 
+/* parameter sliders: SLIDERS_PER_ROW across, up to MAX_SLIDER_ROWS rows */
+#ifndef MAX_PAR_SLIDERS
+#define SLIDERS_PER_ROW 3
+#define MAX_SLIDER_ROWS 6
+#define MAX_PAR_SLIDERS (SLIDERS_PER_ROW*MAX_SLIDER_ROWS)
+#endif
+
 /*
 The acutual max filename length is determined by the 
 FILENAME_MAX (see <stdio.h>), and usually 4096 -- but
@@ -23,9 +30,15 @@ override the below definition.
 
 
 /*
-Options are set accroding to an order of precedence
+Options are set according to an order of precedence.  Each option is
+claimed by the first source that sets it, so from highest to lowest:
 
-command line < mfile < .xpprc < default.opt
+command line > ODE file (@ ...) > .xpprc > options file > built-in defaults
+
+where the options file is default.opt or the file named by an "option"
+line in the ODE file.  (Window creation options such as colors and fonts
+must be known before the ODE file is read, so those are taken from the
+command line and .xpprc only.)
 
 Add any options here that you might want to track.
 */
@@ -79,6 +92,14 @@ typedef struct {
    int TOR_PER;
    int JAC_EPS;
    int NEWT_TOL;
+   int MFLEN;
+   int MFINIT;
+   int MFAMIN;
+   int MFAMAX;
+   int MFDAMIN;
+   int MFDAMAX;
+   int MFDMIN;
+   int MFDMAX;
    int NEWT_ITER;
    int FOLD;
    int DTMIN;
@@ -156,15 +177,15 @@ typedef struct {
    int NEWT_ERR;
    int NULL_HERE;
    int TUTORIAL;
-   int SLIDER1;
-   int SLIDER2;
-   int SLIDER3;
-   int SLIDER1LO;
-   int SLIDER2LO;
-   int SLIDER3LO;
-   int SLIDER1HI;
-   int SLIDER2HI;
-   int SLIDER3HI;
+   int SLIDEEQ;    /* @ SLIDEEQ=1   : sliders find equilibria + manifolds */
+   int SLIDETRAJ;  /* @ SLIDETRAJ=1 : ...and also draw the trajectory     */
+   int SLIDEALL;   /* @ SLIDEALL=1  : 2D flows: find ALL equilibria        */
+   int SLIDESEP;   /* @ SLIDESEP=1  : ...and draw the separatrices too     */
+   int SLIDESTR;   /* @ SLIDESTR=1  : ...and the strong stable manifolds   */
+   int SLIDESUN;   /* @ SLIDESUN=1  : ...and the strong unstable manifolds */
+   int SLIDERN[MAX_PAR_SLIDERS];     /* @ S1..Sn   : parameter/variable name */
+   int SLIDERNLO[MAX_PAR_SLIDERS];   /* @ SLO1..   : low end                  */
+   int SLIDERNHI[MAX_PAR_SLIDERS];   /* @ SHI1..   : high end                 */
   int POSTPROCESS;
   int HISTCOL;
   int HISTLO;

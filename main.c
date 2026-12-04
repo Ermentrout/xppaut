@@ -1,3 +1,5 @@
+#include "codim2ui.h"
+#include "mapview.h"
 #include "xpp_script.h"
 #include "main.h"
 
@@ -178,21 +180,12 @@ int OVERRIDE_LOGFILE=0;
 extern BROWSER my_browser;
 int tfBell;
 
-int SLIDER1=-1;
-int SLIDER2=-1;
-int SLIDER3=-1;
-char SLIDER1VAR[20];
-char SLIDER2VAR[20];
-char SLIDER3VAR[20];
-double SLIDER1LO=0.0;
-double SLIDER2LO=0.0;
-double SLIDER3LO=0.0;
-double SLIDER1HI=1.0;
-double SLIDER2HI=1.0;
-double SLIDER3HI=1.0;
-double SLIDER1INIT=0.5;
-double SLIDER2INIT=0.5;
-double SLIDER3INIT=0.5;
+/* slider switches (the eq / tr buttons): equilibria and manifolds follow the
+   slider; keep drawing the trajectory too */
+int SLIDEEQ=0,SLIDETRAJ=0,SLIDEALL=0,SLIDESEP=0,SLIDESTR=0,SLIDESUN=0;
+char SLIDERVAR[MAX_PAR_SLIDERS][20];   /* @ S1..S18 */
+double SLIDERLO[MAX_PAR_SLIDERS];      /* @ SLO1..  */
+double SLIDERHI[MAX_PAR_SLIDERS];      /* @ SHI1..  */
 
 int ALREADY_SWAPPED=0;
 
@@ -274,6 +267,14 @@ int argc;
   notAlreadySet.TOR_PER=1;
   notAlreadySet.JAC_EPS=1;
   notAlreadySet.NEWT_TOL=1;
+  notAlreadySet.MFLEN=1;
+  notAlreadySet.MFINIT=1;
+  notAlreadySet.MFAMIN=1;
+  notAlreadySet.MFAMAX=1;
+  notAlreadySet.MFDAMIN=1;
+  notAlreadySet.MFDAMAX=1;
+  notAlreadySet.MFDMIN=1;
+  notAlreadySet.MFDMAX=1;
   notAlreadySet.NEWT_ITER=1;
   notAlreadySet.FOLD=1;
   notAlreadySet.DTMIN=1;
@@ -350,15 +351,23 @@ int argc;
   notAlreadySet.NEWT_ERR=1;
   notAlreadySet.NULL_HERE=1;
   notAlreadySet.TUTORIAL=1;
-  notAlreadySet.SLIDER1=1;
-  notAlreadySet.SLIDER2=1;
-  notAlreadySet.SLIDER3=1;
-  notAlreadySet.SLIDER1LO=1;
-  notAlreadySet.SLIDER2LO=1;
-  notAlreadySet.SLIDER3LO=1;
-  notAlreadySet.SLIDER1HI=1;
-  notAlreadySet.SLIDER2HI=1;
-  notAlreadySet.SLIDER3HI=1;
+  notAlreadySet.SLIDEEQ=1;
+  notAlreadySet.SLIDETRAJ=1;
+  notAlreadySet.SLIDEALL=1;
+  notAlreadySet.SLIDESEP=1;
+  notAlreadySet.SLIDESTR=1;
+  notAlreadySet.SLIDESUN=1;
+  {
+    int isl;
+    for(isl=0;isl<MAX_PAR_SLIDERS;isl++){
+      notAlreadySet.SLIDERN[isl]=1;
+      notAlreadySet.SLIDERNLO[isl]=1;
+      notAlreadySet.SLIDERNHI[isl]=1;
+      SLIDERVAR[isl][0]=0;
+      SLIDERLO[isl]=0.0;
+      SLIDERHI[isl]=1.0;
+    }
+  }
   notAlreadySet.POSTPROCESS=1;
   notAlreadySet.HISTCOL=1;
   notAlreadySet.HISTLO=1;
@@ -518,6 +527,39 @@ if(XPPBatch){
   Xup=1;
   MakeColormap();
 
+
+/* Now that the options are known, settle the opening size.  Make it wide
+   enough for every slider column and tall enough for the slider rows asked
+   for with @ S4=... etc.  The size is also given to the window manager as
+   a size hint, since some (XQuartz) pay more attention to hints than to
+   a plain resize of an unmapped window. */
+{
+  XSizeHints sh;
+  long supplied;
+  int need=slider_min_width();
+  init_slider_rows();
+  /* @ WIDTH= and @ HEIGHT= in the ODE file are only known now; the window
+     was sized earlier from the command line and .xpprc values alone */
+  if(UserMinWidth>0)SCALEX=UserMinWidth;
+  if(UserMinHeight>0)SCALEY=UserMinHeight;
+  if(UserMinWidth<=0&&SCALEX<need)SCALEX=need;
+  if(UserMinHeight<=0)SCALEY+=slider_extra_height();
+  if(SCALEX>DisplayWidth(display,screen))SCALEX=DisplayWidth(display,screen);
+  if(SCALEY>DisplayHeight(display,screen))SCALEY=DisplayHeight(display,screen);
+  XResizeWindow(display,main_win,SCALEX,SCALEY);
+  if(!XGetWMNormalHints(display,main_win,&sh,&supplied)){
+    sh.flags=0;
+    sh.min_width=0;
+    sh.min_height=0;
+  }
+  sh.flags|=PSize|PMinSize;
+  sh.width=SCALEX;
+  sh.height=SCALEY;
+  if(UserMinWidth>0)sh.min_width=UserMinWidth;
+  if(UserMinHeight>0)sh.min_height=UserMinHeight;
+  if(UserMinWidth<=0&&sh.min_width<need&&need<=SCALEX)sh.min_width=need;
+  XSetWMNormalHints(display,main_win,&sh);
+}
 
 XMapWindow(display,main_win);
 
@@ -860,7 +902,7 @@ void init_X ()
   */
   if (UserMinWidth <= 0)
   {
-	SCALEX = 10+36*2*DCURXs + 32*DCURXs;
+	SCALEX = slider_min_width(); /* all slider columns plus the +/- */
   }
   
   if (UserMinHeight <= 0)
@@ -978,6 +1020,15 @@ void scripty()
 }
     
 
+/* called when the number of slider rows changes: slide the rows around and
+   give (or take back) the room from the plot window */
+void slider_relayout(void)
+{
+  resize_par_slides(SCALEY-3*DCURYs-1*DCURYb-13);
+  resize_all_pops(SCALEX,SCALEY);
+  redraw_all();
+}
+
 void xpp_events(XEvent report,int min_wid,int min_hgt)
 {
 /*int window_size,com;
@@ -1015,7 +1066,17 @@ void xpp_events(XEvent report,int min_wid,int min_hgt)
    resize_eq_list(report.xany.window);
    resize_auto_window(report); 
   if(report.xconfigure.window==main_win){
-
+  {
+    static int tries=0;
+    int need=slider_min_width();
+    if(UserMinWidth<=0&&tries<4&&report.xconfigure.width<need
+       &&need<=DisplayWidth(display,screen)){
+      tries++;
+      plintf("Main window is %d wide; widening to %d to show all sliders\n",
+             report.xconfigure.width,need);
+      XResizeWindow(display,main_win,need,report.xconfigure.height);
+    }
+  }
   SCALEX=report.xconfigure.width;
   SCALEY=report.xconfigure.height;
   if((SCALEX<min_wid) || (SCALEY<min_hgt)){
@@ -1061,6 +1122,7 @@ void xpp_events(XEvent report,int min_wid,int min_hgt)
                break;
  case EnterNotify:
    enter_eq_stuff(report.xcrossing.window,2);
+            codim2_enter(report.xcrossing.window,2);
 	    enter_my_browser(report,1);
 	    enter_slides(report.xcrossing.window,1);
             box_enter_events(report.xcrossing.window,1);
@@ -1071,6 +1133,7 @@ void xpp_events(XEvent report,int min_wid,int min_hgt)
                break;
  case LeaveNotify:
         enter_eq_stuff(report.xcrossing.window,1);
+        codim2_enter(report.xcrossing.window,1);
 	  	    enter_my_browser(report,0);
 	    enter_slides(report.xcrossing.window,0);
 	   box_enter_events(report.xcrossing.window,0);
@@ -1095,6 +1158,7 @@ void xpp_events(XEvent report,int min_wid,int min_hgt)
 
 		       slide_button_press(report.xbutton.window);
                 eq_list_button(report);
+                codim2_button(report);
 		my_browse_button(report);
 #ifdef AUTO
 	        auto_button(report);
@@ -1164,6 +1228,7 @@ void redraw_all()
   restore(0,my_browser.maxrow);
   draw_label(draw_win);
   draw_freeze(draw_win);
+  map_overlay_redraw();
   restore_on();
   }
 }
@@ -1718,7 +1783,10 @@ XSelectInput(display,info_pop,ExposureMask);
  XMapWindow(display,info_pop);
  XMapWindow(display,command_pop);
  /* XMapWindow(display,menu_pop); */
- init_grafs(16*DCURX+6,DCURYs+DCURYb+6,w-16-16*DCURX,h-6*DCURY-16);
+ /* slider rows requested by @ options (S4.. etc) take room from the plot */
+ init_slider_rows();
+ init_grafs(16*DCURX+6,DCURYs+DCURYb+6,w-16-16*DCURX,
+	    h-6*DCURY-16-slider_extra_height());
  create_par_sliders(main_win,0,h-5*DCURY+8);
   get_draw_area(); 
  

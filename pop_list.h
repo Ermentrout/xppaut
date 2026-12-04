@@ -79,6 +79,9 @@ typedef struct {
                 int hh[MAX_N_SBOX];
 		} STRING_BOX;
 
+/* optional field-commit hook for string boxes (see pop_list.c) */
+extern void (*sbox_field_hook)(int field,int n,char values[][MAX_LEN_SBOX]);
+
 
 typedef struct {
                char **list;

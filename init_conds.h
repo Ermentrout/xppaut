@@ -4,6 +4,13 @@
 #include <X11/Xlib.h>
 #include "read_dir.h"
 
+/* parameter sliders: SLIDERS_PER_ROW across, up to MAX_SLIDER_ROWS rows */
+#ifndef MAX_PAR_SLIDERS
+#define SLIDERS_PER_ROW 3
+#define MAX_SLIDER_ROWS 6
+#define MAX_PAR_SLIDERS (SLIDERS_PER_ROW*MAX_SLIDER_ROWS)
+#endif
+
 
 
 #define FILESELNWIN 10
@@ -71,9 +78,15 @@ void c_hints(void);
 void clone_ode(void);
 int find_user_name(int type, char *oname);
 void create_par_sliders(Window base, int x0, int h0);
+int init_slider_rows(void);
+int slider_rows(void);
+int slider_extra_height(void);
+int slider_min_width(void);
+void slider_change_rows(int delta);
+void attach_slider(int type,int index);
 void resize_par_slides(int h);
 void slide_button_press(Window w);
-void do_slide_button(int w, PAR_SLIDER *p);
+void do_slide_button(Window w, PAR_SLIDER *p);
 void expose_selector(Window w);
 void redraw_directory(void);
 void redraw_file_list(void);
@@ -94,7 +107,7 @@ void reset_sliders(void);
 void redraw_slide(PAR_SLIDER *p);
 void set_slide_pos(PAR_SLIDER *p);
 void slide_release(Window w);
-void do_slide_release(int w, PAR_SLIDER *p);
+void do_slide_release(Window w, PAR_SLIDER *p);
 void slider_motion(XEvent ev);
 void do_slide_motion(Window w, int x, PAR_SLIDER *p,int state);
 void enter_slides(Window w, int val);

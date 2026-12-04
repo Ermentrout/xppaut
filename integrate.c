@@ -14,6 +14,7 @@
 #include "browse.h"
 #include "derived.h"
 #include "gear.h"
+#include "alleq.h"
 #include "ggets.h"
 #include "graf_par.h"
 #include "graphics.h"
@@ -251,7 +252,7 @@ void init_ar_ic()
     ar_ic[i].index0=-1;
     ar_ic[i].formula[0]=0;
     ar_ic[i].n=0;
-    ar_ic[i].var[i]=0;
+    ar_ic[i].var[0]=0;
     ar_ic[i].type=0;
   }
 }
@@ -1012,6 +1013,51 @@ void silent_equilibria()
       
 }
   
+/* Sing pts, (A)ll: every equilibrium of a two variable flow in the plot
+   window, with the manifolds you ask for.  The stable manifolds (the
+   separatrices of saddles) are optional because there can be a lot of them. */
+/* The fields of a form take what is typed after what is already there, so a field holding 1 in which you
+   type 0 reads "10".  The last character typed is the answer: 1 y t mean yes, 0 n f mean no. */
+static int yesno_field(char *s)
+{
+  int n=strlen(s);
+  while(n>0&&(s[n-1]==' '||s[n-1]=='\t'))n--;
+  if(n==0)return 0;
+  switch(s[n-1]){
+  case '1': case 'y': case 'Y': case 't': case 'T': return 1;
+  case '0': case 'n': case 'N': case 'f': case 'F': return 0;
+  }
+  return atoi(s)!=0;
+}
+
+void do_all_equilibria(void)
+{
+  static char *n[]={"Unst mfld (1/0)","Stb mfld (1/0)","Strong stb (1/0)","Strong unst (1/0)"};
+  char values[4][MAX_LEN_SBOX];
+  char msg[280],*why="";
+  int status,count,ns,nsd,nu;
+  extern int AllEqUnstable,AllEqStable,AllEqStrong,AllEqStrongU;
+  sprintf(values[0],"%d",AllEqUnstable);
+  sprintf(values[1],"%d",AllEqStable);
+  sprintf(values[2],"%d",AllEqStrong);
+  sprintf(values[3],"%d",AllEqStrongU);
+  status=do_string_box(4,4,1,"All equilibria",n,values,30);
+  if(status==0)return;
+  AllEqUnstable=yesno_field(values[0]);
+  AllEqStable=yesno_field(values[1]);
+  AllEqStrong=yesno_field(values[2]);
+  AllEqStrongU=yesno_field(values[3]);
+  count=all_equilibria_2d(AllEqUnstable,AllEqStable,AllEqStrong,AllEqStrongU,&ns,&nsd,&nu,&why);
+  if(count<0){
+    err_msg(why);
+    return;
+  }
+  sprintf(msg,"%d equilibria: %d stable, %d saddle, %d unstable  (manifolds drawn: unstable %s, stable %s, strong stable %s, strong unstable %s)",
+	  count,ns,nsd,nu,AllEqUnstable?"yes":"no",AllEqStable?"yes":"no",AllEqStrong?"yes":"no",AllEqStrongU?"yes":"no");
+  bottom_msg(2,msg);
+  plintf("%s\n",msg);   /* the status line is easily overwritten by menu hints */
+}
+
 void find_equilib_com(int com)
 {
  int ierr;
@@ -1057,6 +1103,9 @@ void find_equilib_com(int com)
         KillMessageBox();
 	 break;
  case 3: monte_carlo();
+         return;
+ case 4: do_all_equilibria();
+         TRANS=oldtrans;
          return;
  case 0:
  default:

@@ -454,7 +454,7 @@ int one_flag_step(yold,ynew,istart,told,tnew,neq,s )
     
 /*  here are the ODE drivers */
 
-int one_flag_step_symp(y,dt,work,neq,tim,istart)
+int one_flag_step_gl4(y,dt,work,neq,tim,istart)
      double dt,*tim;
      double *y,*work;
      int neq,*istart;   
@@ -467,7 +467,7 @@ int one_flag_step_symp(y,dt,work,neq,tim,istart)
     for(i=0;i<neq;i++)
       yold[i]=y[i];
     told=*tim;
-    one_step_symp(y,dtt,work,neq,tim);
+    one_step_gl4(y,dtt,work,neq,tim);
     if((hit=one_flag_step(yold,y,istart,told,tim,neq,&s ))==0)
       break;
     /* Its a hit !! */

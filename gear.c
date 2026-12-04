@@ -7,6 +7,7 @@
 #include "flags.h"
 #include "integrate.h"
 #include "abort.h"
+#include "mapview.h"
 
 #include "stdfix.h" 
 #include <math.h>
@@ -120,6 +121,26 @@ void silent_fixpt(double *x,double eps,double err,double big,int maxit,int n,
 
 
 /* main fixed point finder */ 
+/* While a slider is dragged with the equilibrium switch on, do_sing is run
+   over and over.  SlideEqQuiet turns the modal error boxes (and beeps) into a
+   short note in the message line, so a missing equilibrium does not trap
+   the person in dialogs. */
+int SlideEqQuiet=0;
+void bottom_msg(int line,char *msg);
+static void sing_msg(char *msg)
+{
+  if(SlideEqQuiet)bottom_msg(2,msg);
+  else err_msg(msg);
+}
+
+/* Which invariant sets do_sing draws.  Normally both; the all-equilibria
+   code turns the stable ones (the separatrices of saddles) off unless they
+   are asked for, since there can be many saddles. */
+int SingDrawStable=1,SingDrawUnstable=1;
+/* The strong stable manifold of a stable node (the direction it is approached along most quickly) is a separate
+   switch from the stable manifold of a saddle: the all-equilibria code turns it off unless it is asked for. */
+int SingDrawStrongStable=1,SingDrawStrongUnstable=1;   /* likewise the strong unstable manifold of an unstable node */
+
 void do_sing(x,eps, err,big,maxit, n,ierr,stabinfo)
 double *x,eps, err, big;
 float *stabinfo;
@@ -140,7 +161,7 @@ int maxit, n,*ierr;
  kmem=n*(2*n+5)+50;
  if((work=(double *)malloc(sizeof(double)*kmem))==NULL)
  {
-  err_msg("Insufficient core ");
+  sing_msg("Insufficient core ");
   return;
  }
  ShootICFlag=0;
@@ -155,7 +176,7 @@ int maxit, n,*ierr;
  if(*ierr!=0)
  {
   free(work);
-  err_msg("Could not converge to root");
+  sing_msg("Could not converge to root");
   for(i=0;i<n;i++)x[i]=old_x[i];
   return;
  }
@@ -179,7 +200,7 @@ int maxit, n,*ierr;
  eigen(n,work,eval,ework,ierr);
  if(*ierr!=0)
  {
-  err_msg("Could not compute eigenvalues");
+  sing_msg("Could not compute eigenvalues");
   free(work);
   return;
  }
@@ -267,7 +288,7 @@ if(!PAR_FOL)
   {
    oldt=DELTA_T;
   
-   if(rp==1)
+   if(rp==1&&SingDrawUnstable)
    {
      /* plintf(" One real positive -- pos=%d lam=%g \n",pose,eval[2*pose]); */
      /*     for(i=0;i<n*n;i++)printf(" w=%g o=%g \n",work[i],oldwork[i]); */
@@ -283,23 +304,28 @@ if(!PAR_FOL)
 
      }
      else
-     err_msg("Failed to compute eigenvector");
+     sing_msg("Failed to compute eigenvector");
    }
-   if(rn==1)
+   if(rn==1&&SingDrawStable)
    {
      
      get_evec(work,oldwork,b,bp,n,maxit,err,ipivot,eval[2*nege],ierr);
      if(*ierr==0)
      {
+       if(METHOD==0){
+	 /* maps cannot be run backwards: use the inverse-free algorithm */
+	 map_stable_manifold(x,eval[2*nege],b,n);
+       } else {
         change_current_linestyle(StableManifoldColor,&oldcol);
 	pr_evec(x,b,n,pr,eval[2*nege],-1);
       DELTA_T=-fabs(DELTA_T);
       shoot(bp,x,b,1);
       shoot(bp,x,b,-1);
         change_current_linestyle(oldcol,&dummy);
+       }
      }
      else
-     err_msg("Failed to compute eigenvector");
+     sing_msg("Failed to compute eigenvector");
    }
     DELTA_T=oldt;
   }
@@ -320,7 +346,7 @@ if(!PAR_FOL)
        oldt=DELTA_T;
             
       
-	 if((rp>1)&&(bpos>=0)) /* then there is a strong unstable */
+	 if((rp>1)&&(bpos>=0)&&SingDrawStrongUnstable) /* then there is a strong unstable */
 	 {
 	   plintf("strong unstable %g \n",bigpos);
 	   get_evec(work,oldwork,b,bp,n,maxit,err,ipivot,bigpos,ierr);
@@ -335,10 +361,10 @@ if(!PAR_FOL)
 	       
 	     }
 	   else
-	     err_msg("Failed to compute eigenvector");   
+	     sing_msg("Failed to compute eigenvector");   
 	 }
 	 
-     if((rn>1)&&(bneg>=0)) /* then there is a strong stable */
+     if((rn>1)&&(bneg>=0)&&SingDrawStrongStable) /* then there is a strong stable */
 	 {
 	   plintf("strong stable %g \n",bigneg);
 	   get_evec(work,oldwork,b,bp,n,maxit,err,ipivot,bigneg,ierr);
@@ -352,7 +378,7 @@ if(!PAR_FOL)
 	       change_current_linestyle(oldcol,&dummy);
 	     }
 	   else
-	     err_msg("Failed to compute eigenvector");
+	     sing_msg("Failed to compute eigenvector");
     
 
 	 }

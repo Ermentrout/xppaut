@@ -84,7 +84,9 @@ menu item.  See section \ref{toon} for complete info.
 
 Newer versions have added a number of things.  AUTO can follow homoclinic and heteroclinic orbits, and the
 first Lyapunov coefficient is computed along curves of Hopf points to tell you whether they are supercritical or
-subcritical.  The {\tt Initialconds Periodic} command finds a stable limit cycle and its period, and the
+subcritical; Bogdanov-Takens, cusp, zero-Hopf, double Hopf and generalized Hopf points are found on two-parameter curves and
+collected in a table; and the end of a branch of periodic orbits whose period grows without bound is classified as a probable SNIC or a probable
+homoclinic orbit, which can be passed on to the homoclinic continuation.  The {\tt Initialconds Periodic} command finds a stable limit cycle and its period, and the
 Averaging menu computes the adjoint, the isostable quantities and the first- and second-order interaction
 functions for phase reduction and weakly coupled oscillators.  The stocHast menu computes the full spectrum of Lyapunov exponents, with error estimates and the Kaplan-Yorke dimension.  Plots of many variables can be shown as an
 array plot.  Finally, anything that you do can be written as a {\em script}, a text file of commands that XPP
@@ -423,6 +425,8 @@ below).
 ...
 #include <filename>
 ... 
+#define <name>=<value>, ...
+...
 options <filename>
 ...
 d<name>/dt=<formula>
@@ -645,6 +649,9 @@ than or greater than the second. XPP does not treat arrays in
 any efficient manner, it is as if you defined 10 or whatever
 variables. The names of the variables are the root name with the index
 appended.
+The numbers in {\tt [1..10]} must be integers, but the size of an array can be
+set from a single definition near the top of the file by using a macro, as
+described in the next section.
 
 Related to pseudo arrays are array blocks that have (for example)
 the form
@@ -680,6 +687,86 @@ this can result in a speed up of the order of 500- to 1000-fold! That
 is, a problem that would take an hour to integrate, instead takes 4 or
 5 seconds. Note that Markov variables cannot be defined in one of
 these blocks.  It will screwup!
+\TCC{Load-time macros}
+Many models have a size that you would like to change without editing a
+dozen lines: the number of cells in a ring, the number of points in a
+discretized PDE, the dimensions of a connectivity matrix.  The array
+declarations above need integers, as do the sizes in tables and in the
+{\tt special} declarations, so XPP lets you define {\em macros}.  A
+macro is a name with a numerical value that is substituted into the
+text of the ODE file {\em as it is read}, before the arrays are expanded and
+before anything is parsed.  Macros are defined with
+\begin{verbatim}
+#define N=50
+#define N=50, M=N-1
+\end{verbatim}
+(the second form defines two at once; the value of a macro may be an
+expression involving macros defined before it; {\tt \#define N 50} is also
+allowed for a single macro).  To everything else this line is an ordinary comment.  After it,
+the following are replaced by numbers in every line of the file:
+\begin{verbatim}
+$N         the value of N
+$(expr)    the value of the arithmetic expression expr
+\end{verbatim}
+For example,
+\begin{verbatim}
+#define N=50
+par dx=$(1/N)
+table w % $(N*N) 0 $(N*N-1) ran(1)-0.5
+special wu=mmult($N,$N,w,u0)
+u[0..$(N-1)]' = -u[j] + f(wu([j]))
+\end{verbatim}
+is read as if you had typed
+\begin{verbatim}
+par dx=0.02
+table w % 2500 0 2499 ran(1)-0.5
+special wu=mmult(50,50,w,u0)
+u[0..49]' = -u[j] + f(wu([j]))
+\end{verbatim}
+and changing the single number in the {\tt \#define} resizes the table,
+the {\tt mmult} and the array together.  You can have as many macros as you
+like, so two arrays of different lengths are just
+\begin{verbatim}
+#define N=40, M=25
+x[1..$N]'=...
+y[1..$M]'=...
+\end{verbatim}
+The rules are:
+\begin{itemize}
+\item Names are made of letters, digits and underscores, begin with a letter or
+underscore, and are case sensitive.  The names of the animation colors ({\tt red, blue,} etc.) and of the
+functions below ({\tt floor, ceil, int, round, sqrt, abs, min, max, pi}) are reserved.
+\item {\tt \$(expr)} is evaluated in double precision.  The operators are {\tt + - * / \%} and {\tt \^{}} (power), with the usual
+precedence and parentheses, and {\tt expr} may contain macro names (with or without
+a {\tt \$}) as well as {\tt floor, ceil, int} (truncate), {\tt round, abs, sqrt, min(a,b), max(a,b)} and {\tt pi}.
+The result is written with up to 15 significant digits, so a whole number appears as an integer
+({\tt \$(N*N-1)} is {\tt 2499}) and anything else as a decimal ({\tt \$(1/3)} is {\tt 0.333333333333333}).
+Note that {\tt \$(N/2)} is exactly {\tt N/2}; use {\tt \$(floor(N/2))} if you need a whole number for
+an array bound.
+\item The substitution is purely textual, so it works anywhere a number can appear: array bounds, indices such as
+{\tt x[j+\$(N/2)]}, table sizes, the arguments of {\tt special}, initial conditions and so on. It is done on the line
+after any backslash continuations are joined. Lines that begin with {\tt \#} are not
+changed (other than {\tt \#define} itself).
+\item {\bf Do the arithmetic inside the macro.}  XPP does not evaluate formulas in {\tt par} and {\tt number} declarations;
+it reads a plain number.  If you write {\tt par dx=1/\$N} the line becomes {\tt par dx=1/50}, which is read as
+{\tt dx=1}.  Write {\tt par dx=\$(1/N)}.  (A derived parameter {\tt !dx=1/\$N} {\em would} be evaluated as a formula, but derived parameters are not
+computed until after the tables have been built, so a table formula that uses one sees the wrong value, typically zero.)
+\item A bare {\tt \$name} that is not a macro is left unchanged (you get a warning unless it is the name of
+a color).  This is what lets {\tt \$red} and the other animation colors coexist with macros.  A malformed
+{\tt \$(...)}, a division by zero or an undefined name inside it stops the load with a message.
+\item Macros are constants fixed when the file is loaded.  They are not parameters: they do not appear in the parameter
+window and are not saved in set files.  To change one you must reload the file or start XPP with a different {\tt -D} (below).
+Macros defined in an ODE file are forgotten when another file is loaded.
+\item Macros are shared with {\tt \#include}d files and with {\tt .ani} files (see the section on animation).
+\end{itemize}
+A macro can also be defined on the command line with {\tt -D}:
+\begin{verbatim}
+xppaut ring.ode -D N=200
+xppaut net.ode -D N=80 -D M=20
+\end{verbatim}
+A macro defined this way overrides a {\tt \#define} of the same name inside the file, so the file can
+carry a default value.  The option {\tt -showmacros} prints every line that is changed by the substitution,
+which is a good way to check what XPP actually read.
 \TCC{Initial data statements}
 There are two ways to define initial data in the ODE file. Either use
 the method of typing {\tt init x=1.23,y=423.6 ...} or {\tt
@@ -1167,7 +1254,10 @@ set from the ``Options'' files described above and whose format is at
 the end of this document.  However, it is often useful to put the
 options right into the ODE file.  {\em NOTE: Any options defined in
 the ODE file override all others such as the onres in the OPTIONS
-file.} In addition, there are several options not available in the
+file.}  More exactly, each option is taken from the first of these that sets it:
+the command line, the ODE file, your {\tt .xpprc}, the options file ({\tt default.opt}, or the file named by
+an {\tt option} line in the ODE file), and finally the built-in defaults.  Options that have to be known before the window is
+created (colors, fonts and so on) cannot come from the ODE file, but {\tt WIDTH} and {\tt HEIGHT} can. In addition, there are several options not available in the
 options file.  These options are used by the ``silent'' integrator to
 produce a file for output when running without X.
 
@@ -1238,7 +1328,7 @@ banded systems which use the banded version of the CVODE integrator.
 qualrk, stiff, cvode, 5dp, 83dp, 2rb, ymp\}}
 sets the integration method (see below; default is Runge-Kutta; only the first character matters.) The
 latter four are the two Dormand-Prince integrators, the Rosenbrock, 
-and the symplectic integrators.  
+and the Gauss-Legendre symplectic integrator.  
 \item DTMIN=value sets the minimum allowable timestep for the Gear
 integrator.
 \item DTMAX=value sets the maximum allowable timestep for the Gear
@@ -1310,7 +1400,15 @@ the first parameter in the ODE file unless you change it within AUTO.
 unstable equilibria, stable periodic orbits and unstable periodic orbits (the defaults are 20, 0, 26 and 28).
 \item Sliders. {\tt S1, S2, S3} are the names of the parameters or variables that the three sliders at the bottom of the main window are bound
 to, and {\tt SLO1, SLO2, SLO3} and {\tt SHI1, SHI2, SHI3} are their lower and upper values.  For example,
-{\tt @ s1=gk,slo1=0,shi1=4} presets the first slider.
+{\tt @ s1=gk,slo1=0,shi1=4} presets the first slider.  The sliders come in rows of three, and there can be up
+to six rows.  The same options go on past the first row: {\tt S4, S5, S6} (with {\tt SLO4,\ldots} and {\tt SHI4,\ldots}) are the
+second row, {\tt S7, S8, S9} the third, and so on up to {\tt S18}.  A row appears automatically when one of its sliders is
+preset, so {\tt @ s4=gl,slo4=0,shi4=2} opens the program with two rows.  If you give a name but no limits,
+the range is chosen around the current value of the parameter: from 0 to twice the value if it is positive,
+from twice the value to 0 if it is negative, and from $-1$ to $1$ if it is 0.  A name that is not a
+parameter or variable is reported and the slider is left empty.  {\tt SLIDEEQ=1} turns on the equilibrium switch described
+under ``Parameter sliders'' (the {\tt eq} button), and {\tt SLIDETRAJ=1} turns on the {\tt tr} button that goes with it.  {\tt SLIDEALL=1}, {\tt SLIDESEP=1}, {\tt SLIDESTR=1} and {\tt SLIDESUN=1} turn on the {\tt all}, {\tt sep}, {\tt str} and {\tt sun} buttons
+(all the equilibria of a planar system, their separatrices, and the strong stable and strong unstable manifolds of their nodes); all six are 0 by default.
 \item Several plots. Up to eight plots can be set up when the program opens (see {\tt NPLOT} and {\tt XP2} above); the limits of plot
 {\tt n} are given by {\tt XLOn, XHIn, YLOn, YHIn}.  Normally the extra plots are added to the main window as curves of
 different colors.  The flag {\tt MULTIWIN} instead creates a separate two-dimensional window for each of them.  The flag {\tt SIMPLOT} makes XPP plot the
@@ -2027,6 +2125,11 @@ create a new file, you must write a set of commands such as above and then
 is treated differently from differential equations.  The default plot style 
 is also plotting of points instead of lines as for the continuous time case.
 
+Macros (see the section on load-time macros) can be defined when you start XPP:
+{\tt xppaut ring.ode -D N=200} sets the macro {\tt N} to 200 before the file is read, overriding any
+{\tt \#define N=...} in the file, and {\tt -showmacros} prints every line that is changed by
+macro substitution.
+
 \tc{Windows}
 \tcc{Main Window}
 
@@ -2034,7 +2137,7 @@ Once you get a file loaded and it is valid, the program and all of the
 windows will pop up.  There is the main window with the graphics and menus.  
 This has several regions on it: the graphics window, the menu window, the command
  window across the top, the message window at the bottom, and three
-sliders for binding to parameters.  Initial 
+sliders for binding to parameters (more rows of sliders can be added; see below).  Initial 
 conditions and parameters as well as text labels can be assigned
 values in the command window for those who don't like the mouse.  The message 
 window gives the position of the pointer and ``tips'' about the
@@ -2081,6 +2184,19 @@ delay window is similar containing the initial data for delay equations.
  equation by the most recent data computed, so go back and click {\tt OK} in the delay window
  to reset it after you change the initial data. 
 
+{\em Resizing.} The parameter, initial data, delay and boundary condition windows can be resized with the
+mouse like any other window.  Dragging the bottom edge makes the window show more or fewer rows
+(at least three, and at most one for every entry); the width stays fixed.  The rows are added or removed
+in place, so nothing you have typed is lost, and the scroll buttons still reach the entries that do not fit.
+
+{\em Attaching a slider by clicking a name.} In the parameter window and the initial data window, the names
+on the left are clickable (the name is outlined when the pointer is over it).  Clicking a name binds that
+parameter or variable to the first unused slider, exactly as if you had clicked on the slider and filled it in:
+the slider shows the current value, and its limits are set around it as described under the {\tt @} options.
+If all the sliders showing are taken, a new row of sliders is added.  Clicking a name that is already on a
+slider does not add it twice; that slider's border flashes so you can find it.  To free a slider, click its name box and
+erase the name.
+
 You can also press the letter {\tt p}  in the main window
 to change parameters or simply click
  on the parameter command in the main menu.  Typing {\tt default } will load all 
@@ -2118,6 +2234,46 @@ move it around.  When done, you have set the parameter to the
 indicated value.  Nullclines, direction fields, trajectories and color coding are all
 redrawn as the slider moves.  You can preset the sliders with the {\tt @} options
 (see the section on the options file).
+
+As soon as you have typed a name in the {\tt Par/Var} box and moved on (with {\tt Enter}, by clicking another
+box, or by pressing {\tt OK}), the {\tt Value} box is filled in with the current value of that parameter
+or variable, and {\tt Low} and {\tt High} are set to a range around it (0 to twice the value if it is positive,
+twice the value to 0 if it is negative, $-1$ to $1$ if it is 0).  You can then simply accept them or type
+your own limits.  The limits are only filled in when the name changes; if you reopen a slider and leave
+the name as it is, the limits you set are kept.
+
+{\em More sliders.}  There are small {\tt +} and {\tt -} buttons at the right end of the bottom row of sliders.
+Pressing {\tt +} adds another row of three sliders (up to six rows, 18 sliders in all); the main window grows
+to make room so that the plot window keeps its size.  Pressing {\tt -} removes the last row.  A row that
+is removed keeps its settings and they are back if you add the row again.  Sliders can also be set up
+from the ODE file ({\tt S4}--{\tt S18} in the {\tt @} options), or by clicking on names in the parameter
+and initial data windows as described above.  If the main window is made narrower than the sliders
+need, the slider boxes squeeze together so that all of the columns and the {\tt +}/{\tt -} buttons stay visible.
+
+{\em Following equilibria with a slider.}  Next to the {\tt +} and {\tt -} are two more buttons, {\tt eq} and {\tt tr}.  They (and the {\tt all} and {\tt sep} buttons described below) apply to all of
+the sliders, not to one in particular, and a button is filled in when it is on.  With {\tt eq} on, moving a slider that is bound
+to a {\em parameter} finds the equilibrium for the new value (as {\tt Sing pts} does), classifies it, and redraws its
+stable and unstable manifolds in their usual colors, with no questions asked.  The search starts from the equilibrium found
+the step before, so the picture follows one branch as you drag, and it falls back on the initial data if that fails.  If there is no
+equilibrium for the current parameters, a note appears in the message line (there are no dialog boxes while you drag), and the
+equilibrium comes back when the slider returns to a range that has one.  The message line also reports the equilibrium and the number
+of unstable directions.  The Equilibria window is updated if it is open, but is not opened for you.  By default the trajectory
+is not drawn while {\tt eq} is on; turn on {\tt tr} to draw it as well.  Sliders bound to a variable (an initial condition) only affect the
+trajectory, so they behave as usual whatever the buttons say.  The {\tt eq} button is not available for delay equations or for maps (the manifolds of a map take too long to recompute at every step of a drag); for those, the sliders work as before.
+Holding a modifier key while you drag, as before, moves the slider without recomputing.  Only the one-dimensional manifolds that {\tt Sing pts}
+draws are shown.  By default only the one equilibrium that the search finds is followed.  The buttons can be preset with {\tt @ slideeq=1} and {\tt @ slidetraj=1}.
+
+{\em All the equilibria of a planar system.}  For a flow with exactly two variables there are four more buttons, {\tt all}, {\tt sep}, {\tt str} and {\tt sun}, to the right of
+{\tt eq} and {\tt tr}.  With {\tt eq} and {\tt all} both on, moving a parameter slider finds {\em every} equilibrium in the plot window
+(the plot axes must be the two variables), classifies each, and draws a marker and the unstable manifolds of all of them, so you can
+watch saddle-nodes, pitchforks and Hopf points appear and move as you drag.  The stable manifolds of the saddles (the separatrices) are only
+drawn if {\tt sep} is on, because with many saddles they quickly clutter the plot and take longer to compute.  The {\em strong stable manifold}
+of a stable node (the curve along which it is approached most quickly, which is what the nearby orbits become tangent to) is a separate choice, the {\tt str}
+button, again off by default.  So {\tt sep} gives only the separatrices of the saddles, {\tt str} only the strong stable manifolds of the nodes, and both together
+give all of the stable manifolds.  In the same way, the unstable manifolds drawn are those of the saddles, and the {\tt sun} button adds the
+{\em strong unstable manifold} of each unstable node (the curve along which orbits leave it most quickly), again off by default.  The message line gives the number of
+equilibria and how many are stable, saddles and unstable.  The {\tt all} button does nothing (it stays off) for systems that do not have exactly two
+variables, where {\tt eq} follows a single equilibrium as above.  The buttons can be preset with {\tt @ slideall=1}, {\tt @ slidesep=1}, {\tt @ slidestr=1} and {\tt @ slidesun=1}.
 
 
 Other windows are opened on occasion and can remain open throughout the
@@ -2740,6 +2896,15 @@ whether to append to what you already have, whether to shoot (draw the one-dimen
 there are any), the number of guesses, the tolerance (if two equilibria differ by less than this they are
 treated as the same point, so you do not get lots of repeats), and the range for each variable.  This is a great way to find
 the whole set of fixed points; try {\tt wcfun.ode}.
+\item[(A)ll 2D]  For a flow with exactly two variables, this finds {\em all} of the equilibria in the current plot window.  The two plotted
+axes must be the two variables.  The nullclines are not used directly; the right hand sides are tabulated on a fine grid over the window and
+every cell that both nullclines cross is searched with Newton's method, so equilibria closer together than a grid cell (the window divided by 120) can be missed, and
+equilibria that are not isolated (a line of fixed points) are not found.  Each equilibrium is classified and marked as for {\tt (G)o}.  You
+are asked four questions: whether to draw the unstable manifolds of the saddles, whether to draw the stable manifolds of the saddles (the separatrices),
+whether to draw the strong stable manifolds of the stable nodes, and whether to draw the strong unstable manifolds of the unstable nodes.  The last three default to off,
+since there can be many saddles and nodes.  Type 1 for yes and 0 for no; the
+last character typed is the answer.  The number of stable equilibria, saddles and unstable equilibria is printed in the message line and on the console.
+It is not available for maps or delay equations.  The keyboard shortcut is {\tt s a}.
 \end{description} 
 \tc{Axes}\item[(V)iew axes]  This selects one of  different types of graphs: 
 a 2D box or a 3D Box; brings up a threed window; or lets you create
@@ -2920,7 +3085,7 @@ integrator for stiff systems.  This and Rosen(2)3 are the only stiff solvers tha
 \item[DoPri(5), DoPri(8)3] are adaptive Dormand-Prince solvers of orders 5 and 8; they are related to Runge-Kutta, and
 MATLAB uses the first as its default.
 \item[Rosen(2)3] is a Rosenbrock stiff integrator, also used by MATLAB.  Like CVODE it can handle banded systems.
-\item[s(Y)mplectic] is a symplectic integrator for conservative systems.  The equations have to have a special form (see below).
+\item[s(Y)mplectic] is a fixed-step, fourth-order, two-stage Gauss-Legendre symplectic integrator for Hamiltonian systems (see below).
 \end{description}
 DoPri5, DoPri83, Gear, CVODE, Quality RK, Rosen, and Stiff  are
  adaptive. The two Dormand-Prince integrators are
@@ -2948,22 +3113,32 @@ manual change in parameters.  If this flag is 1 then the kernels will
 be re-computed.  The default is to not recompute them. Memory size
 determines how far back to save the results for the integrator. If
 this is small, there is a big speed-up in the integration, but you
-could be neglecting important terms.  The symplectic integrator should
-only be used for systems of the form:
-\begin{eqnarray*}
-x_1' &=& v_1 \\
-v_1' &=& F_1(x_1,\ldots,x_n) \\
-x_2' &=& v_2 \\
-v_2' &=& F_2(x_1,\ldots,x_n) \\
-\vdots &=& \vdots \\
-x_n' &=& v_n \\
-v_n' &=& F_n(x_1,\ldots,x_n)
-\end{eqnarray*}
-where $F_j = \partial_{x_j} V(x_1,\ldots,x_n).$  That is, it is for
-frictionless mechanical problems. The equations must be written in the
-above order as well or it won't work.  Symplectic integrators preserve
-a discrete analogue of the energy so that unlike other integrators,
-they preserve the invariants of the flow. 
+could be neglecting important terms.  The symplectic integrator is the two-stage Gauss-Legendre implicit Runge-Kutta method of order 4,
+with the fixed step {\tt Dt}.  It is symplectic for {\em any} Hamiltonian system
+\[
+z' = J\,\nabla H(z), \qquad J^T=-J \mbox{ constant},
+\]
+for example the canonical form $x_j'=\partial H/\partial v_j,\ v_j'=-\partial H/\partial x_j$ or the
+mechanical form $x_j'=v_j,\ v_j'=F_j(x)$ with $F=-\nabla V$.  There is no restriction on the form of the
+equations: the variables can be listed in any order and the kinetic energy does not have to be separable.
+The method is also time-reversible, and it conserves every quadratic first integral
+exactly (for example the angular momentum in a central-force problem).  For that reason it is also a good
+choice for conservative systems that are not canonical but have quadratic invariants, such as the
+three-dimensional rigid-body (Euler top) equations, where the dimension is odd: the invariants are
+conserved exactly, although the symplectic property itself does not apply.  The energy is not
+conserved exactly, but, unlike for the other integrators, its error stays bounded and oscillates instead
+of drifting, even for very long integrations. Use it only for conservative systems: for dissipative or stiff
+problems use one of the other methods.
+
+Since the method is implicit, each step requires the solution of the stage equations, which XPP does by
+a fixed-point iteration started from the values at the beginning of the step.  When you choose this method you are asked for
+{\tt GL4 tolerance} (default $10^{-12}$), the relative size of the change in the stage values at which the iteration stops,
+and {\tt GL4 max iter} (default 100).  The iteration converges if {\tt Dt} times the
+Lipschitz constant of the right-hand side is less than about one; if it does not converge in {\tt GL4 max iter} sweeps XPP
+replaces the step by two steps of half the size (and so on, up to ten times; a composition of symplectic steps is symplectic),
+and prints a warning only if this fails too.  The tolerance should be kept small
+(at roundoff level) since the symplectic property is lost if the stage equations are solved too
+crudely.  Events (see {\tt global}) are handled as for the other fixed-step methods.
 \item[d(E)lay]  This sets the upper bound for the maximum delay and
 three other parameters that have to do with stability of delay
 equations.
@@ -3177,9 +3352,7 @@ Exponents converge slowly (like the square root of the time), so long runs are n
 $\lambda_1,\ldots,\lambda_k$ in the next columns (whose headings are still the names of your variables).  This shows whether the
 exponents have converged.  The command {\tt Data} in this menu brings back the orbit.
 \end{description}
-The result is written to the terminal and shown in a message box.  (When the command is run from a script the box is not used,
-since in a script a message box counts as an error and stops it: the report goes to the terminal and the script carries on.)
-Besides the exponents, XPP reports
+The result is written to the terminal and shown in the message line.  Besides the exponents, XPP reports
 \begin{itemize}
 \item an error estimate: the standard error of the exponent over 10 blocks of the run (it is a guide, not a bound);
 \item when all of the exponents have been computed, the sum of the exponents and, independently, the average divergence of the vector field
@@ -3312,6 +3485,48 @@ files of the form {\tt orbit.XXX.dat, adjoint.XXX.dat, hfun.XXX.dat}, where {\tt
 \end{enumerate}
 \end{description}
 Anytime you integrate, etc, the data will be placed back into the storage area.
+\item[stab(L)e manifold] brings up a dialog box with parameters for computing stable manifolds of planar maps using a method due to England, krauskopf \& Osinga.  The
+computation is controlled by the following parameters, which can be
+edited in \texttt{Numerics}~$\rightarrow$~\texttt{stabLe manifold} or set
+as \texttt{@} options in the \texttt{.ode} file, on the command line, or
+with \texttt{set} in a script. For example,
+\begin{verbatim}
+@ mflen=300,mfdmin=1e-8
+\end{verbatim}
+
+\medskip
+\noindent
+\begin{tabular}{@{}lllp{5.3cm}@{}}
+\hline
+Option & Dialog field & Default & Meaning \\
+\hline
+\texttt{MFLEN}   & Arclength       & $100$     & Arclength computed along each branch. \\
+\texttt{MFINIT}  & Initial step    & $10^{-3}$ & Distance of the first point from the saddle, along the stable eigenvector. \\
+\texttt{MFAMIN}  & alpha\_min      & $0.2$     & The step may grow only if the turning angle $\alpha$ between successive segments (radians) is below this. \\
+\texttt{MFAMAX}  & alpha\_max      & $0.3$     & Largest turning angle aimed for by the step control. \\
+\texttt{MFDAMIN} & (D alpha)\_min  & $10^{-6}$ & The step may grow only if $\alpha\,\Delta$ (turning angle times step length, a measure of how far the polyline strays from the manifold) is below this. \\
+\texttt{MFDAMAX} & (D alpha)\_max  & $10^{-5}$ & The step is halved if $\alpha\,\Delta$ exceeds this. \\
+\texttt{MFDMIN}  & Delta\_min      & $10^{-6}$ & Smallest step.  A branch stops when the step would fall below it, at a fold sharper than this. \\
+\texttt{MFDMAX}  & Delta\_max      & $0.1$     & Largest step (the radius of the search circle). \\
+\hline
+\end{tabular}
+
+\medskip
+\noindent
+The step grows by a factor of $1.5$, up to \texttt{MFDMAX}, only when both
+$\alpha<\texttt{MFAMIN}$ and $\alpha\,\Delta<\texttt{MFDAMIN}$.
+All values must be positive; a zero or negative value is ignored and the
+default is kept.  The settings are not saved in \texttt{.set} files.
+Each run prints the saddle and its stable multiplier, a line beginning
+\texttt{To repeat: @ MFLEN=}\dots{} giving all eight values in the above
+syntax, and for each branch the number of points, the arclength and the
+reason the computation stopped (arclength reached, left the region, or
+step smaller than \texttt{MFDMIN}).  A branch is also limited to $200000$
+points, and stops when it leaves the plot window enlarged by half its
+width and height on each side.
+
+
+
 \end{description}
 
 \section{The Data Browser}
@@ -3842,9 +4057,80 @@ if $\ell_1>0$ it is subcritical (an unstable cycle is born).  The curve is drawn
 the usual Hopf color where $\ell_1<0$ and in purple where $\ell_1>0$, in
 the window and in the PostScript file.  Where $\ell_1$ changes sign there is a
 generalized Hopf (Bautin) point; XPP marks it on the curve with the label
-{\tt GH} and writes its approximate parameter values to the terminal.
+{\tt GH} and lists it in the table of codimension-two points described next.
 The computation is for ODEs only: it is not done for maps
 or delay equations.
+
+\TCC{Codimension-two points}  Along a two-parameter curve of {\em fold} points ({\tt LP}) or of {\em Hopf} points
+({\tt HB}) of an equilibrium, XPP looks for the points where the type of bifurcation changes.  It checks, between
+each pair of consecutive points of the curve, whether one of the following quantities changes sign, and finds the
+place by linear interpolation:
+\begin{description}
+\item[BT] Bogdanov-Takens (a double zero eigenvalue).  On a fold curve, the inner product of the left and right null
+vectors; on a Hopf curve, the square of the Hopf frequency, which becomes negative when the pair of imaginary
+eigenvalues turns into a neutral saddle.
+\item[CP] Cusp.  On a fold curve, the coefficient of the quadratic term of the fold.
+\item[ZH] Zero-Hopf (fold-Hopf).  On a fold curve a pair of complex eigenvalues, and on a Hopf curve a real eigenvalue, crosses the
+imaginary axis.
+\item[HH] Double Hopf.  On a Hopf curve a second pair of complex eigenvalues crosses the imaginary axis.
+\item[GH] Generalized Hopf (Bautin).  On a Hopf curve, the first Lyapunov coefficient changes sign.
+\end{description}
+Each point found is marked on the curve in the two-parameter diagram with its label.  The checks are made while
+the diagram is drawn, so they also happen when you redraw it or load a saved one.  They only work for ordinary
+differential equations and for curves of equilibria; fold and period-doubling curves of periodic orbits, and
+global bifurcations (saddle-node on an invariant circle, homoclinic orbits) are not looked for.  The position is
+only as good as the step of the continuation (the error is of the order of the step squared, more on a sharply curved
+curve such as near a cusp), so treat the numbers as starting values.
+
+\TCC{The table of codimension-two points}  The first time a point is found, a window opens listing every one, with its
+type, the values of the two parameters, and the eigenvalues of the Jacobian there (the three of smallest size; a complex pair is shown once as
+$a\pm bi$).  The eigenvalues make it easy to see what kind of point it is: a double zero at a Bogdanov-Takens point, a zero and a nonzero real
+one at a cusp, a pair on the imaginary axis at a generalized Hopf point.  To bring it back after you have closed it, use {\tt File codiM-2 table} in the AUTO window.
+Click on a row and
+\begin{itemize}
+\item a horizontal and a vertical line are drawn through the point in the two-parameter diagram,
+\item all of the parameters that AUTO was using are set to the values they had when the curve was computed, not only the two that were continued (so the
+model is the one that the curve belongs to, even if you have changed other parameters since), and the initial conditions are set to the equilibrium, so that
+you can look at it in the phase plane (the plot is cleared, redrawn with its nullclines and direction field if they are on, and the equilibrium is marked), and
+\item the message line says which point it is.
+\end{itemize}
+The up and down buttons (or the mouse wheel) scroll the list, and {\tt Export} writes the table to a file with
+one line for each point: the type, the two parameter names and values, and the equilibrium.  The same point can be found more than once, when two runs of the continuation cover the same curve (for example
+both ways from a fold) or when a Bogdanov-Takens or zero-Hopf point lies on both a fold and a Hopf curve; such repeats, which differ
+by the interpolation error, are listed once.  Two points of the same type found on a single run are always listed separately,
+however close (for example a pair of generalized Hopf points near a Bogdanov-Takens point).  Resetting the diagram empties the table.
+
+\TCC{Where a branch of periodic orbits ends: SNIC or homoclinic?}  When a branch of periodic orbits ends with its period still growing without bound,
+the orbits are spending more and more of their time near something that is not moving.  There are two possibilities.  Near a
+{\em saddle-node on an invariant circle} (SNIC) the orbits pass a fold of equilibria, and the period grows like $|p-p^*|^{-1/2}$; this is how class 1 neurons
+begin to fire.  Near a {\em homoclinic orbit} they pass a saddle, and the period grows only like $-\log|p-p^*|$.  When a run ends, XPP examines the end of
+each branch of periodic orbits (provided that it has at least six points, that the period is increasing over the last four, and that it is more than
+twice the smallest period on the branch).  It reads the last orbit from AUTO's solution file and finds where it moves most slowly (the speed
+$|F|$, with each component divided by the range of that variable on the orbit).  The rule, which is the one used by XPP Studio, is:
+\begin{enumerate}
+\item If there is a fold ({\tt LP}) of equilibria in the same parameter, within 2\% of the parameter range of the end of the branch and close to the
+slow point (within 0.15 of the orbit's range in every variable), it is a {\bf SNIC}, and that fold is marked {\tt SNIC}.
+\item If Newton's method finds no equilibrium at the slow point and the orbit all but stops there (its speed is below $10^{-3}$ of its largest), it is the
+``ghost'' of a saddle-node just beyond a fold, and a {\bf SNIC} is marked at the end of the branch ({\tt SNIC?}).
+\item If there is an equilibrium there with an eigenvalue of size under 2\% of the largest, it is also a {\bf SNIC} ({\tt SNIC?}).
+\item Otherwise, if the orbit comes within 0.05 of an equilibrium that is a saddle with exactly one real unstable direction (or exactly one real stable
+direction), the orbits are probably approaching a {\bf homoclinic orbit}, marked {\tt HOM?}.
+\end{enumerate}
+The finding is printed in the terminal, written beside the labeled point on the diagram, and added to the table of codimension-two points as a row of type {\tt SNIC}
+or {\tt HOM?}, with the value of the parameter (the median of the last few points, since the points of a very long orbit jitter), the period, and in the last column
+what was found: the fold, the ghost, the near-zero eigenvalue, or the eigenvalues of the saddle.
+
+Clicking a {\tt SNIC} row sets the parameters and the initial conditions to the point.  Clicking a {\tt HOM?} row does more, to start a homoclinic
+continuation: the parameters are set to those at the end of the branch, the last orbit is imported into the data browser and drawn in the phase plane (as
+{\tt File Import orbit} does), and the saddle and the dimensions of its stable and unstable manifolds are loaded, so that the {\em Homoclinic info} dialog of
+{\tt Run}, {\tt Homoclinic} in the AUTO window starts out with them filled in.  (If a point of the diagram is still grabbed, use {\tt File Clear grab} first, so that
+{\tt Run} offers the choices for starting a new calculation.)  Choose the two parameters in which to continue as usual.  The
+parameter at which the homoclinic orbit exists is found by AUTO; for the Morris-Lecar example of XPP Studio (the model of Tutorial 14, with {\tt gca=4},
+{\tt phi=0.23}) the start comes out at {\tt iapp}=35.00688, against 35.0067343 found by XPP Studio.
+
+This is a test, not a proof.  It looks only at the end of a branch, uses the thresholds above, and for a homoclinic orbit only handles a saddle with one
+real unstable (or stable) direction; heteroclinic orbits, and saddles with complex unstable eigenvalues or a two-dimensional unstable manifold, are not
+recognised.  It was tested on planar models.  It is for ODEs only.
 
 \subsection{Grabbing}
 
@@ -3977,6 +4263,11 @@ of XPP can import files in this format and plot them
 \item[auto raNge] Integrates over a branch that you marked with {\tt s} and {\tt e}
 when grabbing.
 \item[sElect 2par pt] In a two-parameter diagram, select a point on the curve.
+\item[codiM-2 table] Opens the window listing the codimension-two points found on the two-parameter curves.
+
+\noindent When you load a saved diagram ({\tt Load diagram}) that has two-parameter curves, the two parameters of the two-parameter plot are recovered from the
+curves themselves: every point of such a curve records the parameters it was continued in, and the ones from the last two-parameter run are used.  The file
+format has not been changed, so programs that read {\tt .auto} files are not affected.
 \item[draw laBled] Draws the orbits of the labeled points automatically.
 Each press cycles between drawing them without erasing and with erasing.
 \item[lOad branch] Puts all the data of a marked branch into the data browser.
@@ -5391,6 +5682,12 @@ nullclines were computed.
 {\em REMARK.}  As with lines in ODE files, it is possible to create
 arrays of commands using the cobination of the {\bf [i1..i2] }
 construction. Some examples are shown below. 
+
+{\em Macros.}  The load-time macros defined in the ODE file (with {\tt \#define}) or on the command line
+(with {\tt -D}) can be used in animation files too, so that the number of objects can follow the size
+of the model, e.g.\ {\tt fcirc [0..\$(N-1)]/\$N;.5*(v[j]+1);.02;\$blue} draws one filled circle for each of the {\tt N} array elements.  A name
+that is not a macro, such as the color {\tt \$blue}, is left alone, so colors are not affected.
+The macros are expanded before the line is parsed, and the expanded line must be no longer than 255 characters.
 
 \subsection{Grabbing objects with the mouse}
 The {\bf grab} command makes an animation interactive: you can grab a point of the picture with the mouse, move it

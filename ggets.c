@@ -50,8 +50,10 @@ int xor_flag;
 extern FILE *logfile;
 extern int XPPVERBOSE;
  
+extern int SlideEqQuiet;
 void ping() 
 {
+  if(SlideEqQuiet)return;
   	if(tfBell&&!XPPBatch)
   	{
 		/*

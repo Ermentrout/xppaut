@@ -7,6 +7,7 @@
 #include "flags.h"
 #include "markov.h"
 #include "delay_handle.h"
+#include "ggets.h"
 
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define MIN(a,b) ((a)<(b)?(a):(b))
@@ -22,17 +23,22 @@ double coefp[]={ 6.875/3.00,-7.375/3.00,4.625/3.00,-.375},
        coefc[]={ .375,2.375/3.00,-.625/3.00,0.125/3.00 };
 double *y_s[4],*y_p[4],*ypred;
 
-double symp_b[]={7/24.,.75,-1./24};
-double symp_B[]={2/3.,-2./3.,1.0};
+/* Gauss-Legendre 4 (symplectic) controls; see one_step_gl4() below */
+double GL4Tol=1.e-12;     /* convergence tolerance of the stage iteration */
+int GL4MaxIter=100;       /* maximum stage iterations before the step is halved */
 
 extern int MaxEulIter;
 extern double EulTol,NEWT_ERR;
 extern int NFlags;
 extern double TOLER,ATOLER;
 extern int  cv_bandflag,cv_bandupper,cv_bandlower;
-/* my first symplectic integrator */
+/* Fixed-step symplectic integrator: 2-stage Gauss-Legendre (order 4).
+   It is implicit and symplectic for ANY Hamiltonian system (the variables
+   need not be in (x,v) pairs), time-reversible, and conserves all quadratic
+   invariants.  The step is Dt; the only ODE-file requirement is that the
+   system be Hamiltonian if you want the symplectic property. */
 
-int symplect3(y,tim,dt,nt,neq,istart,work)
+int symplect_gl4(y,tim,dt,nt,neq,istart,work)
 double *y,*tim,dt,*work;
 int nt,neq,*istart;
 {
@@ -40,23 +46,20 @@ int nt,neq,*istart;
  if(NFlags==0){ 
    for(i=0;i<nt;i++)
      {
-       one_step_symp(y,dt,work,neq,tim);
-       
+       one_step_gl4(y,dt,work,neq,tim);
+       stor_delay(y,*tim);
      }
-   stor_delay(y,*tim);
     return(0);
  }
   for(i=0;i<nt;i++)
       {
-	one_flag_step_symp(y,dt,work,neq,tim,istart);
+	one_flag_step_gl4(y,dt,work,neq,tim,istart);
 	stor_delay(y,*tim);
       }
     return(0);
 }
 
  
-
-
 
 
 /*   DISCRETE    */
@@ -190,19 +193,79 @@ void one_step_discrete(y,dt,yp,neq,t)
 
 
 
-void one_step_symp(y,h,f,n,t)
+/* ---- Gauss-Legendre 4:  Y1 = y + h(a11 k1 + a12 k2),  k1 = f(t+c1 h, Y1)
+                           Y2 = y + h(a21 k1 + a22 k2),  k2 = f(t+c2 h, Y2)
+                           y(t+h) = y + h (k1+k2)/2
+   with c = 1/2 -+ sqrt(3)/6, a11=a22=1/4, a12=1/4-sqrt(3)/6, a21=1/4+sqrt(3)/6.
+   The stage equations are solved by Gauss-Seidel fixed point iteration, which
+   converges when h*Lipschitz < about 1 (always true for the nonstiff problems
+   this method is meant for).  If it does not converge in GL4MaxIter sweeps
+   the step is replaced by two half steps (recursively), which keeps the
+   method symplectic since a composition of symplectic maps is symplectic. */
+
+#define GL_S3 0.28867513459481288225   /* sqrt(3)/6 */
+#define GL_MAXDEPTH 10
+
+static double gl_k1[MAXODE],gl_k2[MAXODE],gl_Y[MAXODE],gl_f[MAXODE];
+static int gl_warned=0;
+
+/* returns 1 if the stage iteration converged, 0 otherwise */
+static int gl4_stages(double *y,double h,double t,int n)
+{
+  const double a11=0.25,a12=0.25-GL_S3,a21=0.25+GL_S3,a22=0.25;
+  const double c1=0.5-GL_S3,c2=0.5+GL_S3;
+  double diff,scale,d,v;
+  int it,j;
+  rhs(t,y,gl_k1,n);
+  for(j=0;j<n;j++)gl_k2[j]=gl_k1[j];      /* start with k = f(t,y) */
+  for(it=0;it<GL4MaxIter;it++){
+    diff=0.0;scale=1.0;
+    for(j=0;j<n;j++)gl_Y[j]=y[j]+h*(a11*gl_k1[j]+a12*gl_k2[j]);
+    rhs(t+c1*h,gl_Y,gl_f,n);
+    for(j=0;j<n;j++){
+      d=fabs(gl_f[j]-gl_k1[j]);
+      if(d>diff)diff=d;
+      gl_k1[j]=gl_f[j];
+      v=fabs(gl_f[j]);
+      if(v>scale)scale=v;
+    }
+    for(j=0;j<n;j++)gl_Y[j]=y[j]+h*(a21*gl_k1[j]+a22*gl_k2[j]);
+    rhs(t+c2*h,gl_Y,gl_f,n);
+    for(j=0;j<n;j++){
+      d=fabs(gl_f[j]-gl_k2[j]);
+      if(d>diff)diff=d;
+      gl_k2[j]=gl_f[j];
+      v=fabs(gl_f[j]);
+      if(v>scale)scale=v;
+    }
+    if(diff!=diff)return 0;                /* NaN: give up on this step size */
+    if(diff<=GL4Tol*scale)return 1;
+  }
+  return 0;
+}
+
+static void gl4_step(double *y,double h,double *t,int n,int depth)
+{
+  int j;
+  int ok=gl4_stages(y,h,*t,n);
+  if(!ok&&depth<GL_MAXDEPTH){
+    gl4_step(y,0.5*h,t,n,depth+1);
+    gl4_step(y,0.5*h,t,n,depth+1);
+    return;
+  }
+  if(!ok&&gl_warned<10){
+    gl_warned++;
+    plintf(" Symplectic (GL4): stage iteration did not converge at t=%g; reduce Dt\n",*t);
+  }
+  for(j=0;j<n;j++)y[j]+=0.5*h*(gl_k1[j]+gl_k2[j]);
+  *t+=h;
+}
+
+void one_step_gl4(y,h,f,n,t)
      double h,*t,*y,*f;
      int n;
 {
-  int s,j;
-  for(s=0;s<3;s++){
-    for(j=0;j<n;j+=2)
-      y[j]+=(h*symp_b[s]*y[j+1]);
-    rhs(*t,y,f,n);
-    for(j=0;j<n;j+=2)
-      y[j+1]+=(h*symp_B[s]*f[j+1]);
-  }
-  *t+=h;
+  gl4_step(y,h,t,n,0);
 }
 
 
